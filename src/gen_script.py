@@ -92,6 +92,7 @@ def main():
         n = 5
 
     out = args.output or Path(f"narration_script_{args.knowledge_point[:24].replace(' ', '_')}.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
 
     sections = []
     first = 0

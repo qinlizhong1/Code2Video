@@ -53,3 +53,13 @@ def test_resume_beyond_existing_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["gen_script.py", "主题", "-o", str(out), "--sections", "6", "--from", "7"])
     with pytest.raises(SystemExit):
         gen_script.main()
+
+
+def test_output_dir_created_if_missing(tmp_path, monkeypatch):
+    out = tmp_path / "scripts" / "sub" / "new.json"
+    monkeypatch.setattr(gen_script, "call_json",
+                        lambda prompt, tries=4, wait_s=6.0: [f"节{i}" for i in range(1, 3)] if "规划" in prompt
+                        else [{"id": "section_1", "title": "t", "lines": ["行"]}])
+    monkeypatch.setattr(sys, "argv", ["gen_script.py", "主题", "-o", str(out), "--sections", "1"])
+    gen_script.main()
+    assert out.exists()
