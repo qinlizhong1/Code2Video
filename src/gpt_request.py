@@ -24,10 +24,31 @@ def generate_log_id():
     return f"tkb{int(time.time() * 1000)}"
 
 
+def extract_video_frames_data_urls(video_path: str, n_frames: int = 4):
+    """Zhipu GLM-4V has no base64 video input; sample keyframes and send as images.
+    glm-4v-flash caps a request at 5 images, so keep n_frames<=4 when a reference image is attached."""
+    import cv2
+
+    cap = cv2.VideoCapture(video_path)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    urls = []
+    for i in range(n_frames):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(total * (i + 0.5) / n_frames))
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        ok, buf = cv2.imencode(".png", frame)
+        if ok:
+            urls.append("data:image/png;base64," + base64.b64encode(buf).decode())
+    cap.release()
+    return urls
+
+
 def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=3):
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 8192)  # DeepSeek output cap
 
     if log_id is None:
         log_id = generate_log_id()
@@ -38,7 +59,7 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=3):
     while retry_count < max_retries:
         try:
             response = client.chat.completions.create(
-                model="claude-4-opus",
+                model="deepseek-chat",
                 messages=[
                     {
                         "role": "user",
@@ -73,6 +94,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 8192)  # DeepSeek output cap
 
     if log_id is None:
         log_id = generate_log_id()
@@ -84,7 +106,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
     while retry_count < max_retries:
         try:
             completion = client.chat.completions.create(
-                model="claude-4-opus",
+                model="deepseek-chat",
                 messages=[
                     {
                         "role": "user",
@@ -140,11 +162,8 @@ def request_gemini_with_video(prompt: str, video_path: str, log_id=None, max_tok
     api_key = cfg("gemini", "api_key")
     model_name = cfg("gemini", "model")
 
-    client = openai.AzureOpenAI(
-        azure_endpoint=base_url,
-        api_version=api_version,
-        api_key=api_key,
-    )
+    client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap; raise to 8192 after switching to glm-4.5v
 
     if log_id is None:
         log_id = generate_log_id()
@@ -171,7 +190,7 @@ def request_gemini_with_video(prompt: str, video_path: str, log_id=None, max_tok
                         "role": "user",
                         "content": [
                             {"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url": {"url": data_url, "detail": "high"}, "media_type": "video/mp4"},
+                            *[{"type": "image_url", "image_url": {"url": _u}} for _u in extract_video_frames_data_urls(video_path)],
                         ],
                     }
                 ],
@@ -210,11 +229,8 @@ def request_gemini_video_img(
     api_key = cfg("gemini", "api_key")
     model_name = cfg("gemini", "model")
 
-    client = openai.AzureOpenAI(
-        azure_endpoint=base_url,
-        api_version=api_version,
-        api_key=api_key,
-    )
+    client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap; raise to 8192 after switching to glm-4.5v
 
     if log_id is None:
         log_id = generate_log_id()
@@ -245,16 +261,8 @@ def request_gemini_video_img(
                         "role": "user",
                         "content": [
                             {"type": "text", "text": prompt},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": video_data_url, "detail": "high"},
-                                "media_type": "video/mp4",
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": image_data_url, "detail": "high"},
-                                "media_type": "image/png",
-                            },
+                            *[{"type": "image_url", "image_url": {"url": _u}} for _u in extract_video_frames_data_urls(video_path)],
+                            {"type": "image_url", "image_url": {"url": image_data_url}},
                         ],
                     }
                 ],
@@ -294,11 +302,8 @@ def request_gemini_video_img_token(
     api_key = cfg("gemini", "api_key")
     model_name = cfg("gemini", "model")
 
-    client = openai.AzureOpenAI(
-        azure_endpoint=base_url,
-        api_version=api_version,
-        api_key=api_key,
-    )
+    client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap; raise to 8192 after switching to glm-4.5v
 
     if log_id is None:
         log_id = generate_log_id()
@@ -331,16 +336,8 @@ def request_gemini_video_img_token(
                         "role": "user",
                         "content": [
                             {"type": "text", "text": prompt},
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": video_data_url, "detail": "high"},
-                                "media_type": "video/mp4",
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": image_data_url, "detail": "high"},
-                                "media_type": "image/png",
-                            },
+                            *[{"type": "image_url", "image_url": {"url": _u}} for _u in extract_video_frames_data_urls(video_path)],
+                            {"type": "image_url", "image_url": {"url": image_data_url}},
                         ],
                     }
                 ],
@@ -383,11 +380,8 @@ def request_gemini(prompt, log_id=None, max_tokens=8000, max_retries=3):
     api_key = cfg("gemini", "api_key")
     model_name = cfg("gemini", "model")
 
-    client = openai.AzureOpenAI(
-        azure_endpoint=base_url,
-        api_version=api_version,
-        api_key=api_key,
-    )
+    client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap; raise to 8192 after switching to glm-4.5v
 
     if log_id is None:
         log_id = generate_log_id()
@@ -436,11 +430,8 @@ def request_gemini_token(prompt, log_id=None, max_tokens=8000, max_retries=3):
     api_key = cfg("gemini", "api_key")
     model_name = cfg("gemini", "model")
 
-    client = openai.AzureOpenAI(
-        azure_endpoint=base_url,
-        api_version=api_version,
-        api_key=api_key,
-    )
+    client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap; raise to 8192 after switching to glm-4.5v
 
     if log_id is None:
         log_id = generate_log_id()
@@ -872,11 +863,8 @@ def request_gpt41(prompt, log_id=None, max_tokens=1000, max_retries=3):
     api_key = cfg("gpt41", "api_key")
     model_name = cfg("gpt41", "model")
 
-    client = openai.AzureOpenAI(
-        azure_endpoint=base_url,
-        api_version=api_version,
-        api_key=api_key,
-    )
+    client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap; raise to 8192 after switching to glm-4.5v
 
     if log_id is None:
         log_id = generate_log_id()

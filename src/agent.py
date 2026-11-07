@@ -3,6 +3,7 @@ import argparse
 import json
 import time
 import random
+import shutil
 import subprocess
 from typing import List, Dict, Any, Optional, Tuple, Callable
 from dataclasses import dataclass
@@ -47,6 +48,7 @@ class RunConfig:
     api: Callable = None
     feedback_rounds: int = 2
     iconfinder_api_key: str = ""
+    script_file: str = ""
     max_code_token_length: int = 10000
     max_fix_bug_tries: int = 10
     max_regenerate_tries: int = 10
@@ -87,7 +89,7 @@ class TeachingVideoAgent:
         self.assets_dir.mkdir(exist_ok=True)
 
         """3. ScopeRefine & Anchor Visual"""
-        self.scope_refine_fixer = ScopeRefineFixer(api, self.max_code_token_length)
+        self.scope_refine_fixer = ScopeRefineFixer(self.API, self.max_code_token_length)
         self.extractor = GridPositionExtractor()
 
         """4. External Database"""
@@ -103,6 +105,7 @@ class TeachingVideoAgent:
 
         """5. Data structure"""
         self.outline = None
+        self.narration_script = None
         self.enhanced_storyboard = None
         self.sections = []
         self.section_codes = {}
@@ -137,6 +140,29 @@ class TeachingVideoAgent:
 
     def generate_outline(self) -> TeachingOutline:
         outline_file = self.output_dir / "outline.json"
+
+        if self.cfg.script_file:
+            with open(self.cfg.script_file, "r", encoding="utf-8") as f:
+                script = json.load(f)
+            self.narration_script = script
+            shutil.copyfile(self.cfg.script_file, self.output_dir / "narration_script.json")
+            outline_data = {
+                "topic": script.get("topic", self.learning_topic),
+                "target_audience": script.get("target_audience", ""),
+                "sections": [
+                    {"id": s["id"], "title": s["title"], "content": " ".join(s["lines"])}
+                    for s in script["sections"]
+                ],
+            }
+            with open(outline_file, "w", encoding="utf-8") as f:
+                json.dump(outline_data, f, ensure_ascii=False, indent=2)
+            self.outline = TeachingOutline(
+                topic=outline_data["topic"],
+                target_audience=outline_data["target_audience"],
+                sections=outline_data["sections"],
+            )
+            print(f"== Outline built from narration script: {self.outline.topic}")
+            return self.outline
 
         if outline_file.exists():
             print("📂 ...")
@@ -195,11 +221,11 @@ class TeachingVideoAgent:
         storyboard_file = self.output_dir / "storyboard.json"
         enhanced_storyboard_file = self.output_dir / "storyboard_with_assets.json"
 
-        if enhanced_storyboard_file.exists():
+        if enhanced_storyboard_file.exists() and not self.cfg.script_file:
             print("📂 Found enhanced storyboard, loading...")
             with open(enhanced_storyboard_file, "r", encoding="utf-8") as f:
                 self.enhanced_storyboard = json.load(f)
-        elif storyboard_file.exists():
+        elif storyboard_file.exists() and not self.cfg.script_file:
             print("📂 Found storyboard, loading...")
             with open(storyboard_file, "r", encoding="utf-8") as f:
                 storyboard_data = json.load(f)
@@ -215,47 +241,56 @@ class TeachingVideoAgent:
                 else None
             )
 
-            prompt2 = get_prompt2_storyboard(
-                outline=json.dumps(self.outline.__dict__, ensure_ascii=False, indent=2),
-                reference_image_path=refer_img_path,
-            )
+            if self.cfg.script_file:
+                for stale in self.output_dir.glob("section_*.py"):
+                    stale.unlink()
+                    print(f"🗑️ Removed stale {stale.name} (script-driven run)")
+                storyboard_data = self._generate_script_storyboard()
+                with open(storyboard_file, "w", encoding="utf-8") as f:
+                    json.dump(storyboard_data, f, ensure_ascii=False, indent=2)
+                self.enhanced_storyboard = storyboard_data
+            else:
+                prompt2 = get_prompt2_storyboard(
+                    outline=json.dumps(self.outline.__dict__, ensure_ascii=False, indent=2),
+                    reference_image_path=refer_img_path,
+                )
 
-            for attempt in range(1, self.max_regenerate_tries + 1):
-                api_func = self._request_api_and_track_tokens
-                response = api_func(prompt2, max_tokens=self.max_code_token_length)
-                if response is None:
-                    print(f"⚠️ Outline format invalid on attempt {attempt}, retrying...")
-                    if attempt == self.max_regenerate_tries:
-                        raise ValueError("API requests failed multiple times")
-                    continue
+                for attempt in range(1, self.max_regenerate_tries + 1):
+                    api_func = self._request_api_and_track_tokens
+                    response = api_func(prompt2, max_tokens=self.max_code_token_length)
+                    if response is None:
+                        print(f"⚠️ Outline format invalid on attempt {attempt}, retrying...")
+                        if attempt == self.max_regenerate_tries:
+                            raise ValueError("API requests failed multiple times")
+                        continue
 
-                try:
-                    content = response.candidates[0].content.parts[0].text
-                except Exception:
                     try:
-                        content = response.choices[0].message.content
+                        content = response.candidates[0].content.parts[0].text
                     except Exception:
-                        content = str(response)
+                        try:
+                            content = response.choices[0].message.content
+                        except Exception:
+                            content = str(response)
 
-                try:
-                    json_str = extract_json_from_markdown(content)
-                    storyboard_data = json.loads(json_str)
+                    try:
+                        json_str = extract_json_from_markdown(content)
+                        storyboard_data = json.loads(json_str)
 
-                    # Save original storyboard
-                    with open(storyboard_file, "w", encoding="utf-8") as f:
-                        json.dump(storyboard_data, f, ensure_ascii=False, indent=2)
+                        # Save original storyboard
+                        with open(storyboard_file, "w", encoding="utf-8") as f:
+                            json.dump(storyboard_data, f, ensure_ascii=False, indent=2)
 
-                    # Enhance storyboard (add assets)
-                    if self.use_assets:
-                        self.enhanced_storyboard = self._enhance_storyboard_with_assets(storyboard_data)
-                    else:
-                        self.enhanced_storyboard = storyboard_data
-                    break
+                        # Enhance storyboard (add assets)
+                        if self.use_assets:
+                            self.enhanced_storyboard = self._enhance_storyboard_with_assets(storyboard_data)
+                        else:
+                            self.enhanced_storyboard = storyboard_data
+                        break
 
-                except json.JSONDecodeError:
-                    print(f"⚠️ Storyboard format invalid on attempt {attempt}, retrying...")
-                    if attempt == self.max_regenerate_tries:
-                        raise ValueError("Storyboard format invalid multiple times, check prompt or API response")
+                    except json.JSONDecodeError:
+                        print(f"⚠️ Storyboard format invalid on attempt {attempt}, retrying...")
+                        if attempt == self.max_regenerate_tries:
+                            raise ValueError("Storyboard format invalid multiple times, check prompt or API response")
 
         # Parse into Section objects (using enhanced storyboard)
         self.sections = []
@@ -270,6 +305,53 @@ class TeachingVideoAgent:
 
         print(f"== Storyboard processed, {len(self.sections)} sections generated")
         return self.sections
+
+    def _generate_script_storyboard(self) -> dict:
+        """Chunked storyboard generation: one LLM call per few sections to stay under the
+        8k-token output cap, enabling arbitrarily long scripts (30+ min videos)."""
+        script_sections = self.narration_script["sections"]
+        script_by_id = {s["id"]: s for s in script_sections}
+        chunk_size = 4
+        all_sections = []
+        for start in range(0, len(script_sections), chunk_size):
+            chunk = {"sections": script_sections[start:start + chunk_size]}
+            prompt2 = get_prompt2_storyboard_from_script(json.dumps(chunk, ensure_ascii=False, indent=2))
+            got = None
+            for attempt in range(1, self.max_regenerate_tries + 1):
+                response = self._request_api_and_track_tokens(prompt2, max_tokens=self.max_code_token_length)
+                if response is None:
+                    print(f"⚠️ Storyboard chunk invalid on attempt {attempt}, retrying...")
+                    continue
+                try:
+                    content = response.candidates[0].content.parts[0].text
+                except Exception:
+                    try:
+                        content = response.choices[0].message.content
+                    except Exception:
+                        content = str(response)
+                try:
+                    got = json.loads(extract_json_from_markdown(content))["sections"]
+                    break
+                except (json.JSONDecodeError, KeyError):
+                    print(f"⚠️ Storyboard chunk format invalid on attempt {attempt}, retrying...")
+                    got = None
+            if got is None:
+                raise ValueError("Storyboard chunk failed multiple times, check prompt or API response")
+
+            for sec in got:
+                src = script_by_id.get(sec.get("id"))
+                if src is None:
+                    continue
+                lines = src["lines"]
+                bullets = sec.get("lecture_lines", [])
+                if len(bullets) != len(lines):
+                    print(f"⚠️ {sec['id']}: lecture_lines {len(bullets)} != script lines {len(lines)}, aligning from script")
+                    bullets = [l[:16] for l in lines]
+                sec["lecture_lines"] = bullets
+                sec.setdefault("title", src["title"])
+                all_sections.append(sec)
+            print(f"== Storyboard chunk {start // chunk_size + 1} done: {len(all_sections)}/{len(script_sections)} sections")
+        return {"sections": all_sections}
 
     def _enhance_storyboard_with_assets(self, storyboard_data: dict) -> dict:
         """Enhance storyboard: smart analysis and download assets"""
@@ -857,12 +939,21 @@ def build_and_parse_args():
     parser.add_argument("--parallel_group_num", type=int, default=3)
     parser.add_argument("--max_concepts", type=int, help="Limit # concepts for a quick run, -1 for all", default=-1)
     parser.add_argument("--knowledge_point", type=str, help="if knowledge_file not given, can ignore", default=None)
+    parser.add_argument("--script_file", type=str, default=None, help="authoritative narration script JSON; drives outline & storyboard")
 
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     args = build_and_parse_args()
+
+    if args.script_file:
+        script_path = Path(args.script_file)
+        if not script_path.exists():
+            raise SystemExit(f"script file not found: {script_path}")
+        if not args.knowledge_point:
+            args.knowledge_point = json.loads(script_path.read_text(encoding="utf-8"))["topic"]
+        print(f"📜 Script-driven mode: {script_path}")
 
     api, folder_name = get_api_and_output(args.API)
     folder = Path(__file__).resolve().parent / "CASES" / f"{args.folder_prefix}_{folder_name}"
@@ -900,6 +991,7 @@ if __name__ == "__main__":
         max_feedback_gen_code_tries=args.max_feedback_gen_code_tries,
         max_mllm_fix_bugs_tries=args.max_mllm_fix_bugs_tries,
         feedback_rounds=args.feedback_rounds,
+        script_file=str(args.script_file) if args.script_file else "",
     )
 
     run_Code2Video(

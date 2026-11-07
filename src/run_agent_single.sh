@@ -8,7 +8,7 @@ ENTRY=agent.py
 # -------------------------------------------------------------
 
 # Common defaults (if not overridden by command line)
-API="gpt-41"
+API="claude"
 FOLDER_PREFIX="TEST-single"
 
 # Hyperparameters
@@ -25,7 +25,7 @@ FEEDBACK_ROUNDS=2
 DEFAULT_KNOWLEDGE_POINT="Linear transformations and matrices"
 KNOWLEDGE_POINT_ARGS=""
 if ! echo "$@" | grep -q -- "--knowledge_point"; then
-  KNOWLEDGE_POINT_ARGS="--knowledge_point \"$DEFAULT_KNOWLEDGE_POINT\""
+  KNOWLEDGE_POINT_ARGS="--knowledge_point $DEFAULT_KNOWLEDGE_POINT"
   echo "INFO: Using default knowledge point: $DEFAULT_KNOWLEDGE_POINT"
 fi
 
@@ -36,7 +36,7 @@ exec "$PY" "$ENTRY" \
   --API "$API" \
   --folder_prefix "$FOLDER_PREFIX" \
   --use_feedback \
-  --use_assets \
+  --no_assets \
   --max_code_token_length "$MAX_CODE_TOKEN_LENGTH" \
   --max_fix_bug_tries "$MAX_FIX_BUG_TRIES" \
   --max_regenerate_tries "$MAX_REGENERATE_TRIES" \

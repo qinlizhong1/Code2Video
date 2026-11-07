@@ -174,8 +174,8 @@ def stitch_videos(video_files: List[str], output_path: str = "final_output.mp4")
 
 
 def topic_to_safe_name(knowledge_point):
-    # Allowed: alphanumeric Spaces _ - { } [ ] . , + & ' =
-    SAFE_PATTERN = r"[^A-Za-z0-9 _\-\{\}\[\]\+&=\u03C0]"
+    # Allowed: alphanumeric Spaces _ - { } [ ] . , + & ' = CJK
+    SAFE_PATTERN = r"[^A-Za-z0-9 _\-\{\}\[\]\+&=\u03C0\u4E00-\u9FFF]"
     safe_name = re.sub(SAFE_PATTERN, "", knowledge_point)
     # Replace consecutive spaces with a single underscore
     safe_name = re.sub(r"\s+", "_", safe_name.strip())

@@ -61,6 +61,7 @@ class {section.id.title().replace('_', '')}Scene(TeachingScene):
 
 7. MANDATORY CONSTRAINTS:
 - Colors: Use light, distinguishable hexadecimal colors.
+- LANGUAGE & FONT: All on-screen text must be in Simplified Chinese (technical terms may stay in English), and EVERY Text(...) call MUST include font="PingFang SC" so Chinese glyphs render correctly. Use MathTex for mathematical formulas as usual.
 - Scaling: Maintain appropriate font sizes and object scales for readability.
 - Consistency: Do not apply any animation to the lecture lines except for color changes; The lecture lines and title's size and position must remain unchanged.
 - Assets: If provided, MUST use the elements in the Animation Description formatted as [Asset: XXX/XXX.png] (abstract path).

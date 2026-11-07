@@ -44,6 +44,7 @@ def get_prompt1_outline(knowledge_point, duration=5, reference_image_path=None):
     5. The outline should be suitable for animation and visual presentation.
     6. For complex math or physics concepts, introduce prerequisite knowledge in advance for smoother transitions.
     7. In leading or application sections, examples can include animals, characters, or devices.
+    8. LANGUAGE: Write ALL content (topic, titles, descriptions, examples) in Simplified Chinese. Well-established technical terms (e.g., matrix, vector, Linear Transformation) may stay in English, optionally with a Chinese gloss on first use.
     """
 
     return base_prompt

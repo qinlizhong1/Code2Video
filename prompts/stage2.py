@@ -38,7 +38,8 @@ def get_prompt2_storyboard(outline, reference_image_path):
     ### Content Structure
     - For key sections (max 3 sections), use up to 5 lecture lines along with their corresponding 5 animations to provide a logically coherent explanation. Other sections contains 3 lecture points and 3 corresponding animations.
     - In key sections, assets not forbiddened.
-    - Must keep each lecture line brief [NO MORE THAN 10 WORDS FOR ONE LINE].
+    - LANGUAGE: Write lecture_lines, titles, and animation descriptions in Simplified Chinese. Established technical terms (e.g., matrix, vector) may stay in English.
+    - Must keep each lecture line brief [NO MORE THAN 12 CHINESE CHARACTERS (or 10 English words) PER LINE].
     - Animation steps must closely correspond to lecture points.
     - Do not apply any animation to lecture lines except for changing the color of corresponding line when its related animation is presented.
 
@@ -77,6 +78,41 @@ def get_prompt2_storyboard(outline, reference_image_path):
     """
 
     return base_prompt
+
+
+def get_prompt2_storyboard_from_script(script_json):
+    return f"""
+You are a professional education Explainer and Animator, expert at converting a FIXED narration script into a storyboard for the Manim animation system.
+
+## Authoritative Narration Script (DO NOT change its wording, line order, or line count)
+{script_json}
+
+## Task
+For each section of the script, design the on-screen content. The script lines are spoken narration; your job is what the AUDIENCE SEES while each line is spoken.
+
+Rules:
+1. lecture_lines: condensed on-screen bullets distilled from the narration lines.
+   - EXACTLY one lecture line per narration line, in the same order (line count MUST match).
+   - Each bullet ≤ 12 Chinese characters (technical terms may stay English).
+2. animations: one animation description per narration line, visualizing exactly what that line says.
+   - Animation step count MUST equal the narration line count, aligned line by line.
+   - Describe concrete Manim objects, positions, colors (hex codes), and movements.
+3. Keep each section's id and title from the script unchanged.
+4. No external assets/SVGs; no 3D; avoid coordinate axes unless necessary.
+
+MUST output the storyboard in JSON format:
+{{
+    "sections": [
+        {{
+            "id": "section_1",
+            "title": "Sec 1: <same as script>",
+            "lecture_lines": ["...", "..."],
+            "animations": ["Animation step 1: ...", "Animation step 2: ..."]
+        }},
+        ...
+    ]
+}}
+"""
 
 
 def get_prompt_download_assets(storyboard_data):
