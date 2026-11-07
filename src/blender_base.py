@@ -188,6 +188,10 @@ class SceneCtx:
     # -- 输出 ---------------------------------------------------------
 
     def finish(self, out=OUT_DEFAULT, frame_end=150):
+        import os
+        out_dir = os.path.dirname(str(out))
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
         scene = self.scene
         scene.frame_start = 1
         scene.frame_end = frame_end
