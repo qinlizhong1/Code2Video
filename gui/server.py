@@ -4,16 +4,33 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 GUI_DIR = Path(__file__).resolve().parent
+REPO_ROOT = GUI_DIR.parent
+SRC_DIR = REPO_ROOT / "src"
 
 
-def create_app() -> FastAPI:
+def create_app(jobs=None, store_dir: Path = None) -> FastAPI:
     app = FastAPI(title="Code2Video GUI")
 
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
 
+    if jobs is None:
+        from jobs import JobManager
+        jobs = JobManager(
+            venv_py=str(REPO_ROOT / ".venv" / "bin" / "python"),
+            src_dir=str(SRC_DIR),
+            state_path=SRC_DIR / "gui_state.json",
+        )
+        jobs.recover()
+    app.state.jobs = jobs
+    app.state.store_dir = Path(store_dir) if store_dir else SRC_DIR / "scripts"
+    app.state.venv_py = str(REPO_ROOT / ".venv" / "bin" / "python")
+
     # API routers must be registered before the catch-all static mount (Starlette matches in order)
+    from routers.scripts import router as scripts_router
+    app.include_router(scripts_router)
+
     app.mount("/", StaticFiles(directory=GUI_DIR / "static", html=True), name="static")
     return app
 
