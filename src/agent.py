@@ -13,6 +13,9 @@ from concurrent.futures import ProcessPoolExecutor, as_completed, ThreadPoolExec
 
 from gpt_request import *
 from prompts import *
+from prompts import get_prompt3_code_blender  # 未列入 prompts.__all__ 的显式导入
+
+BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
 from utils import *
 from scope_refine import *
 from external_assets import process_storyboard_with_assets
@@ -435,7 +438,15 @@ class TeachingVideoAgent:
                 )
 
         else:
-            code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class)
+            if getattr(self.cfg, "engine", "manim") == "blender":
+                scene_name = f"{section.id.title().replace('_', '')}Scene"
+                out_rel = f"media/videos/{section.id}/480p15/{scene_name}.mp4"
+                code_gen_prompt = get_prompt3_code_blender(
+                    regenerate_note=regenerate_note, section=section,
+                    base_src=BLENDER_BASE_SRC, out_path=out_rel,
+                )
+            else:
+                code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class)
 
         response = self._request_api_and_track_tokens(code_gen_prompt, max_tokens=self.max_code_token_length)
         if response is None:
@@ -454,8 +465,9 @@ class TeachingVideoAgent:
         elif "```" in code:
             code = code.split("```")[1].strip()
 
-        # Replace base class
-        code = replace_base_class(code, base_class)
+        # Replace base class(manim 专属;blender 脚本已内联骨架)
+        if getattr(self.cfg, "engine", "manim") != "blender":
+            code = replace_base_class(code, base_class)
 
         with open(code_file, "w", encoding="utf-8") as f:
             f.write(code)
@@ -1044,7 +1056,7 @@ if __name__ == "__main__":
         case_dir = Path(args.case_dir).resolve() if args.case_dir else None
         if not case_dir or not case_dir.exists():
             raise SystemExit(f"case dir not found: {args.case_dir}")
-        cfg = RunConfig(api=request_claude_token, use_feedback=args.use_feedback, use_assets=False)
+        cfg = RunConfig(api=request_claude_token, use_feedback=args.use_feedback, use_assets=False, engine=args.engine)
         inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
         stray_dir = inst.output_dir
         inst.output_dir = case_dir
@@ -1094,6 +1106,7 @@ if __name__ == "__main__":
         max_mllm_fix_bugs_tries=args.max_mllm_fix_bugs_tries,
         feedback_rounds=args.feedback_rounds,
         script_file=str(args.script_file) if args.script_file else "",
+        engine=args.engine,
     )
 
     run_Code2Video(
