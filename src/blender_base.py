@@ -1,0 +1,221 @@
+"""Blender 教学骨架 — Code2Video blender 引擎运行时。
+
+本文件源码会被整体注入生成的 section 脚本(等价于 Manim 的 base_class)。
+生成代码只组合本骨架的原语,不裸写 bpy API。
+
+Blender 5.x 已知坑(改动前先读):
+  1. image_settings.media_type 必须先设为 "VIDEO",file_format 才接受 "FFMPEG"
+  2. 引擎标识是 BLENDER_EEVEE(4.2 时代的 _NEXT 不存在)
+  3. FONT 文本默认朝 +Z(俯视可读),正面相机在 -Y:必须 rotation_euler.x = pi/2
+"""
+
+import bpy
+from mathutils import Vector
+
+FPS = 15
+RES_X, RES_Y = 854, 480
+OUT_DEFAULT = "/tmp/blender_section.mp4"
+
+PANEL_X = -6.0
+GRID_ORIGIN = (-1.5, 0.0, -2.5)
+GRID_STEP = (2.5, 0.0, 2.0)
+LINE_WHITE = (0.92, 0.92, 0.92, 1.0)
+LINE_HIGHLIGHT = (0.98, 0.72, 0.15, 1.0)
+
+
+def _load_cjk_font():
+    for path in (
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+    ):
+        try:
+            return bpy.data.fonts.load(path)
+        except Exception:
+            continue
+    return None
+
+
+def _mat(name, rgba):
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    if bsdf:
+        bsdf.inputs["Base Color"].default_value = rgba
+    return mat
+
+
+class SceneCtx:
+    def __init__(self, title, lines):
+        self.scene = bpy.context.scene
+        self.font = _load_cjk_font()
+        self.lines = []
+        self.line_mats = []
+        self._setup_camera_lights()
+        self._setup_panel(title, lines)
+
+    # -- 基础设施 -----------------------------------------------------
+
+    def _setup_camera_lights(self):
+        bpy.ops.object.select_all(action="SELECT")
+        bpy.ops.object.delete()
+
+        cam = bpy.data.cameras.new("Cam")
+        cam.type = "ORTHO"
+        cam.ortho_scale = 15.5
+        cam_ob = bpy.data.objects.new("Cam", cam)
+        self.scene.collection.objects.link(cam_ob)
+        cam_ob.location = (0.5, -14.0, 0.6)
+        cam_ob.rotation_euler = (1.5708, 0.0, 0.0)
+        self.scene.camera = cam_ob
+
+        sun = bpy.data.lights.new("Sun", "SUN")
+        sun.energy = 3.0
+        sun_ob = bpy.data.objects.new("Sun", sun)
+        sun_ob.rotation_euler = (0.6, 0.2, 0.4)
+        self.scene.collection.objects.link(sun_ob)
+
+        fill = bpy.data.lights.new("Fill", "AREA")
+        fill.energy = 200
+        fill.size = 12
+        fill_ob = bpy.data.objects.new("Fill", fill)
+        fill_ob.location = (0.0, -8.0, 4.0)
+        fill_ob.rotation_euler = (1.2, 0.0, 0.0)
+        self.scene.collection.objects.link(fill_ob)
+
+    def _setup_panel(self, title, lines):
+        self._text(title, (PANEL_X, 0.0, 4.2), size=0.5)
+        for i, line in enumerate(lines):
+            ob = self._text(line, (PANEL_X, 0.0, 3.0 - i * 0.9), size=0.38)
+            mat = _mat(f"Line{i}", LINE_WHITE)
+            ob.data.materials.append(mat)
+            self.lines.append(ob)
+            self.line_mats.append(mat)
+
+    def _text(self, body, loc, size):
+        bpy.ops.object.text_add(location=loc)
+        ob = bpy.context.object
+        ob.data.body = body
+        ob.data.size = size
+        ob.data.align_x = "LEFT"
+        ob.data.align_y = "CENTER"
+        if self.font:
+            ob.data.font = self.font
+        ob.rotation_euler = (1.5708, 0.0, 0.0)  # 坑③:朝向正面相机
+        return ob
+
+    # -- 语义原语 -----------------------------------------------------
+
+    def grid(self, col, row):
+        """右侧动画区网格坐标(类似 Manim place_at_grid)。"""
+        x = GRID_ORIGIN[0] + col * GRID_STEP[0]
+        z = GRID_ORIGIN[2] + row * GRID_STEP[2]
+        return (x, 0.0, z)
+
+    def axes_2d(self, size=4.5):
+        """原点在 grid(0,0) 的平面坐标轴(x 横 / 竖直向上)。"""
+        origin = self.grid(0, 0)
+        self._bar(Vector(origin), Vector(origin) + Vector((size, 0, 0)), (0.6, 0.62, 0.68), 0.03)
+        self._bar(Vector(origin), Vector(origin) + Vector((0, 0, size)), (0.6, 0.62, 0.68), 0.03)
+
+    def _bar(self, p_from: Vector, p_to: Vector, color, radius):
+        v = p_to - p_from
+        bpy.ops.mesh.primitive_cylinder_add(radius=radius, depth=v.length)
+        ob = bpy.context.object
+        ob.rotation_euler = v.normalized().to_track_quat("Z", "Y").to_euler()
+        ob.location = (p_from + p_to) / 2
+        ob.active_material = _mat("Bar", (*color, 1.0))
+        return ob
+
+    def arrow(self, p_from, p_to, color=(0.25, 0.55, 0.95), radius=0.05):
+        """带箭头的向量:圆柱箭杆 + 圆锥箭头。坐标为 3 元组 (x, y, z)。"""
+        p_from, p_to = Vector(p_from), Vector(p_to)
+        v = p_to - p_from
+        d = v.normalized()
+        tip_len = min(0.35, v.length * 0.4)
+        shaft_len = max(v.length - tip_len, 0.05)
+
+        bpy.ops.mesh.primitive_cylinder_add(radius=radius, depth=shaft_len)
+        shaft = bpy.context.object
+        shaft.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
+        shaft.location = p_from + d * (shaft_len / 2)
+        shaft.active_material = _mat("Shaft", (*color, 1.0))
+
+        bpy.ops.mesh.primitive_cone_add(radius1=radius * 3.2, radius2=0.0, depth=tip_len)
+        tip = bpy.context.object
+        tip.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
+        tip.location = p_from + d * (shaft_len + tip_len / 2)
+        tip.active_material = _mat("Tip", (*color, 1.0))
+        return shaft
+
+    def sphere(self, pos, color=(0.4, 0.8, 0.4), radius=0.55):
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=radius, location=pos)
+        ob = bpy.context.object
+        ob.active_material = _mat("Sph", (*color, 1.0))
+        return ob
+
+    def cube(self, pos, color=(0.95, 0.55, 0.2), size=1.1):
+        bpy.ops.mesh.primitive_cube_add(size=size, location=pos)
+        ob = bpy.context.object
+        ob.active_material = _mat("Cube", (*color, 1.0))
+        return ob
+
+    def label(self, text, pos, size=0.32):
+        return self._text(text, pos, size)
+
+    def highlight_line(self, i, frame):
+        """讲义第 i 行(0 起)在 frame 帧变为高亮色,其余行保持白色。"""
+        for j, mat in enumerate(self.line_mats):
+            bsdf = mat.node_tree.nodes.get("Principled BSDF")
+            if not bsdf:
+                continue
+            bsdf.inputs["Base Color"].default_value = LINE_HIGHLIGHT if j == i else LINE_WHITE
+            bsdf.inputs["Base Color"].keyframe_insert("default_value", frame=frame)
+
+    # -- 关键帧助手 ---------------------------------------------------
+
+    def animate_move(self, obj, to, f0, f1):
+        obj.keyframe_insert("location", frame=f0)
+        obj.location = to
+        obj.keyframe_insert("location", frame=f1)
+
+    def animate_scale(self, obj, f0, f1, s0=0.01, s1=1.0):
+        obj.scale = (s0, s0, s0)
+        obj.keyframe_insert("scale", frame=f0)
+        obj.scale = (s1, s1, s1)
+        obj.keyframe_insert("scale", frame=f1)
+
+    # -- 输出 ---------------------------------------------------------
+
+    def finish(self, out=OUT_DEFAULT, frame_end=150):
+        scene = self.scene
+        scene.frame_start = 1
+        scene.frame_end = frame_end
+        r = scene.render
+        r.resolution_x = RES_X
+        r.resolution_y = RES_Y
+        r.fps = FPS
+        try:
+            r.image_settings.media_type = "VIDEO"  # 坑①
+        except AttributeError:
+            pass
+        r.image_settings.file_format = "FFMPEG"
+        r.ffmpeg.format = "MPEG4"
+        r.ffmpeg.codec = "H264"
+        r.filepath = out
+
+        engine = "BLENDER_EEVEE"  # 坑②
+        try:
+            scene.render.engine = engine
+            bpy.ops.render.render(animation=True)
+            print(f"[blender-base] RENDER OK engine={engine} out={out}")
+        except Exception as e:
+            print(f"[blender-base] EEVEE 失败({e}),回退 Workbench")
+            scene.render.engine = "BLENDER_WORKBENCH"
+            bpy.ops.render.render(animation=True)
+            print(f"[blender-base] RENDER OK engine=BLENDER_WORKBENCH out={out}")
+
+
+def setup_teaching_scene(title, lines):
+    """入口:清场、相机、灯光、左侧讲义栏。返回 SceneCtx。"""
+    return SceneCtx(title, lines)
