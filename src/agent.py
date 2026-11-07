@@ -28,14 +28,16 @@ def ffprobe_duration(path) -> float:
     return float(out)
 
 
+def semantic_sample_indices(n_lines: int) -> list:
+    """glm-4v-flash 单请求最多 5 图:>5 行时均匀采样 5 行的行号。"""
+    if n_lines <= 5:
+        return list(range(n_lines))
+    return sorted({round(i * (n_lines - 1) / 4) for i in range(5)})
+
+
 def semantic_frame_times(duration_s: float, n_lines: int) -> list:
-    """每行时间窗的中点抽帧;glm-4v-flash 单请求最多 5 图,超出则均匀采样 5 行。"""
-    if n_lines <= 0:
-        return []
-    if n_lines > 5:
-        idx = [round(i * (n_lines - 1) / 4) for i in range(5)]
-        return [(i + 0.5) * duration_s / n_lines for i in idx]
-    return [(i + 0.5) * duration_s / n_lines for i in range(n_lines)]
+    """每行时间窗的中点抽帧,与 semantic_sample_indices 的采样行一一对应。"""
+    return [(i + 0.5) * duration_s / n_lines for i in semantic_sample_indices(n_lines)]
 
 
 def extract_frames(video_path, times: list, work_dir=None) -> list:
@@ -636,9 +638,11 @@ class TeachingVideoAgent:
     def _semantic_feedback(self, section: Section, video_path: str) -> VideoFeedback:
         """轮 1:讲稿行语义 × 该行时间窗抽帧 的一致性检查(两引擎共用)。"""
         try:
-            lines = self._section_narration_lines(section)
+            all_lines = self._section_narration_lines(section)
             duration = ffprobe_duration(video_path)
-            times = semantic_frame_times(duration, len(lines))
+            idx = semantic_sample_indices(len(all_lines))
+            lines = [all_lines[i] for i in idx]  # 行与帧一一对应,避免对未抽帧行「无证据误报」
+            times = semantic_frame_times(duration, len(all_lines))
             frames = extract_frames(video_path, times)
             prompt = get_prompt4_semantic(lines)
             response = request_vlm_images(prompt, frames)
@@ -649,11 +653,11 @@ class TeachingVideoAgent:
                 data = json.loads(extract_json_from_markdown(content))
                 matches = data.get("matches", data.get("match", []))
                 issues = data.get("issues", [])
-                for i, ok in enumerate(matches):
-                    if not ok and i < len(lines):
-                        issue = issues[i] if i < len(issues) and issues[i] else "画面未展示该行语义"
+                for k, ok in enumerate(matches):
+                    if not ok and k < len(lines):
+                        issue = issues[k] if k < len(issues) and issues[k] else "画面未展示该行语义"
                         improvements.append(
-                            f"[SEMANTIC] Problem: 第{i + 1}行讲稿「{lines[i]}」画面不匹配——{issue}; "
+                            f"[SEMANTIC] Problem: 第{idx[k] + 1}行讲稿「{lines[k]}」画面不匹配——{issue}; "
                             f"Solution: 按该行讲稿语义重写这一段动画"
                         )
                         has_issues = True

@@ -67,3 +67,34 @@ def test_semantic_mismatch_triggers_rewrite(monkeypatch, tmp_path):
     assert "向量 A 沿 x 轴" in captured["prompt"]
     assert fb.has_issues is True
     assert any("A+B 是对角线" in s and "SEMANTIC" in s for s in fb.suggested_improvements)
+
+
+def test_sampling_aligns_lines_with_frames(monkeypatch, tmp_path):
+    """10 行节:prompt 只应包含被采样的 5 行,行帧一一对应(防「无证据误报」)。"""
+    captured = {}
+
+    def fake_vlm(prompt, image_paths, max_tokens=800, max_retries=3):
+        captured["prompt"] = prompt
+        captured["n_images"] = len(image_paths)
+        return _Resp('{"matches": [true, true, true, true, true], "issues": ["", "", "", "", ""]}')
+
+    monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
+    monkeypatch.setattr(agent, "extract_frames", lambda video_path, times: ["/tmp/f.png"] * len(times))
+    monkeypatch.setattr(agent, "ffprobe_duration", lambda p: 20.0)
+
+    inst = agent.TeachingVideoAgent.__new__(agent.TeachingVideoAgent)
+    inst.learning_topic = "T"
+    inst.feedback_rounds = 2
+    inst.section_codes = {"s": "c"}
+    inst.video_feedbacks = {}
+    inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
+    inst.narration_script = None
+
+    ten = [f"第{i+1}行内容" for i in range(10)]
+    sec = Section(id="s", title="t", lecture_lines=ten, animations=[])
+    fb = inst.get_mllm_feedback(sec, "/tmp/v.mp4", round_number=1)
+
+    body_lines = [l for l in ten if l in captured["prompt"]]
+    assert len(body_lines) == 5, f"prompt 应只含 5 行采样,实际 {len(body_lines)}"
+    assert captured["n_images"] == 5
+    assert fb.has_issues is False
