@@ -1,0 +1,267 @@
+const ScriptEditor = {
+  template: `
+<div class="workbench">
+  <div class="outline-col">
+    <div class="card">
+      <h3 style="margin:0 0 10px;font-size:15px">新建讲稿</h3>
+      <div class="gen-form" style="flex-direction:column;align-items:stretch">
+        <input v-model="draft.topic" placeholder="知识点,如:傅里叶级数">
+        <div class="row">
+          <input v-model="draft.name" placeholder="文件名(英文/中文)">
+          <input v-model.number="draft.sections" type="number" min="1" max="80" style="width:80px" title="节数">
+          <button class="primary" :disabled="!draft.topic || !draft.name || genJob" @click="generate">生成初稿</button>
+        </div>
+        <div class="muted" v-if="genJob">{{ genMsg }}</div>
+      </div>
+    </div>
+
+    <div class="card" style="flex:1;overflow:auto">
+      <h3 style="margin:0 0 8px;font-size:15px">讲稿库</h3>
+      <div v-for="s in scripts" :key="s.name" class="script-list-item" :class="{active: current && current.name===s.name}" @click="open(s.name)">
+        <div>
+          <div>{{ s.topic }}</div>
+          <div class="muted">{{ s.name }}</div>
+        </div>
+        <div class="meta">{{ s.sections }}节·{{ Math.round(s.est_seconds/60) }}分</div>
+      </div>
+      <div v-if="!scripts.length" class="muted">暂无讲稿</div>
+    </div>
+  </div>
+
+  <div class="detail-col" v-if="script">
+    <div class="card" style="display:flex;align-items:center;gap:10px">
+      <b>{{ script.topic }}</b>
+      <span class="tag">{{ script.sections.length }} 节</span>
+      <span class="save-state">{{ saveState }}</span>
+      <div style="margin-left:auto" class="row">
+        <button @click="overview = !overview">{{ overview ? '大纲模式' : '纵览模式' }}</button>
+        <a href="#/jobs"><button class="primary">用此讲稿生成视频 →</button></a>
+      </div>
+    </div>
+
+    <div class="card" style="flex:1;overflow:auto;display:flex;gap:14px">
+      <div style="width:300px" v-if="!overview">
+        <div style="margin-bottom:8px" class="row">
+          <span class="muted">节大纲(拖拽排序)</span>
+          <button style="margin-left:auto" @click="addSection">+ 加一节</button>
+        </div>
+        <div id="sec-list">
+          <div v-for="(s, i) in script.sections" :key="s.id + i" class="sec-item" :class="{active: i===activeIdx}" @click="activeIdx=i">
+            <span class="drag-handle" data-handle>⠿</span>
+            <span class="num">{{ i+1 }}</span>
+            <span>{{ s.title }}</span>
+            <span class="meta">{{ s.lines.length }}行</span>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="!overview" style="flex:1;min-width:0">
+        <div class="row" style="margin-bottom:10px">
+          <input v-model="sec.title" @input="touch" style="flex:1;font-weight:600">
+          <button @click="splitSection" title="从当前选中行之后拆成两节">✂️ 拆分</button>
+          <button @click="mergeUp" title="并入上一节">🔗 合并</button>
+          <button class="danger" @click="delSection">删除节</button>
+        </div>
+        <div id="line-list">
+          <div v-for="(l, i) in sec.lines" :key="i" class="line-row">
+            <span class="drag-handle" data-handle @mousedown.stop>⠿</span>
+            <textarea v-model="sec.lines[i]" rows="1" @input="autoGrow($event); touch()"></textarea>
+            <div class="line-ops">
+              <button @click="preview(l)" title="TTS 试听">▶</button>
+              <button @click="moveLine(i,-1)" title="上移">↑</button>
+              <button @click="moveLine(i,1)" title="下移">↓</button>
+              <button class="danger" @click="delLine(i)">✕</button>
+            </div>
+          </div>
+        </div>
+        <button @click="addLine">+ 加一行(=一段动画)</button>
+        <div class="stats-bar">
+          <span>本节 {{ sec.lines.length }} 行 · 约 {{ Math.round(estSec) }} 秒</span>
+        </div>
+      </div>
+
+      <div v-else style="flex:1">
+        <div v-for="(s, i) in script.sections" :key="s.id+i" class="card" style="margin-bottom:10px">
+          <div class="row"><b>{{ i+1 }}. {{ s.title }}</b><span class="meta muted" style="margin-left:auto">{{ s.lines.length }}行·{{ Math.round(estLines(s.lines)) }}s</span></div>
+          <div class="muted" style="margin-top:6px;white-space:pre-wrap">{{ s.lines.join('\\n') }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stats-bar">
+      <span>全片 {{ script.sections.length }} 节 · {{ totalLines }} 行 · 预计口播 {{ estMinutes }} 分钟</span>
+    </div>
+  </div>
+
+  <div class="detail-col" v-else>
+    <div class="card" style="text-align:center;padding:60px;color:#889">
+      从左侧打开或新建一份讲稿开始
+    </div>
+  </div>
+</div>
+`,
+  setup() {
+    const scripts = ref([]);
+    const script = ref(null);
+    const current = ref(null);
+    const activeIdx = ref(0);
+    const overview = ref(false);
+    const saveState = ref("");
+    const genJob = ref(null);
+    const genMsg = ref("");
+    const draft = Vue.reactive({ topic: "", name: "", sections: 5 });
+    const voice = ref("zh-CN-XiaoxiaoNeural");
+
+    let saveTimer = null;
+    const sec = Vue.computed(() => script.value ? script.value.sections[activeIdx.value] : null);
+    const totalLines = Vue.computed(() => script.value ? script.value.sections.reduce((a, s) => a + s.lines.length, 0) : 0);
+    const estMinutes = Vue.computed(() => (totalLines.value * 4 / 60).toFixed(1));
+    const estSec = Vue.computed(() => sec.value ? sec.value.lines.join("").length / 3.5 : 0);
+    function estLines(lines) { return lines.join("").length / 3.5; }
+
+    async function loadList() {
+      scripts.value = await (await fetch("/api/scripts")).json();
+    }
+    async function open(name) {
+      if (saveTimer) { clearTimeout(saveTimer); await save(); }
+      const data = await (await fetch("/api/scripts/" + encodeURIComponent(name))).json();
+      script.value = Vue.reactive(data);
+      current.value = { name };
+      activeIdx.value = 0;
+      saveState.value = "";
+      Vue.nextTick(bindSortables);
+    }
+    function touch() {
+      saveState.value = "编辑中…";
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 1500);
+    }
+    async function save() {
+      if (!script.value) return;
+      const name = current.value.name.replace(/\.json$/, "");
+      const r = await fetch("/api/scripts/" + encodeURIComponent(name), {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(script.value),
+      });
+      saveState.value = r.ok ? "已保存 " + new Date().toLocaleTimeString() : "保存失败";
+      loadList();
+    }
+
+    function addSection() {
+      const n = script.value.sections.length + 1;
+      script.value.sections.push({ id: "section_" + n, title: "新节", lines: [""] });
+      activeIdx.value = script.value.sections.length - 1;
+      touch(); Vue.nextTick(bindSortables);
+    }
+    function delSection() {
+      if (script.value.sections.length <= 1) return alert("至少保留一节");
+      script.value.sections.splice(activeIdx.value, 1);
+      activeIdx.value = Math.max(0, activeIdx.value - 1);
+      touch(); renumber(); Vue.nextTick(bindSortables);
+    }
+    function splitSection() {
+      if (!sec.value || !sec.value.lines.length) return;
+      const at = window.prompt("从第几行后拆分?(1-" + sec.value.lines.length + ")", "1");
+      if (!at) return;
+      const k = parseInt(at);
+      const head = sec.value.lines.slice(0, k);
+      const tail = sec.value.lines.slice(k);
+      sec.value.lines = head;
+      const i = activeIdx.value;
+      script.value.sections.splice(i + 1, 0, { id: "tmp", title: sec.value.title + "(续)", lines: tail });
+      renumber(); activeIdx.value = i + 1; touch(); Vue.nextTick(bindSortables);
+    }
+    function mergeUp() {
+      const i = activeIdx.value;
+      if (i === 0) return alert("已是第一节");
+      script.value.sections[i - 1].lines = script.value.sections[i - 1].lines.concat(sec.value.lines);
+      script.value.sections.splice(i, 1);
+      activeIdx.value = i - 1;
+      touch(); renumber(); Vue.nextTick(bindSortables);
+    }
+    function addLine() { sec.value.lines.push(""); touch(); Vue.nextTick(bindSortables); }
+    function delLine(i) { sec.value.lines.splice(i, 1); touch(); }
+    function moveLine(i, d) {
+      const j = i + d;
+      if (j < 0 || j >= sec.value.lines.length) return;
+      const arr = sec.value.lines;
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+      touch();
+    }
+    function renumber() {
+      script.value.sections.forEach((s, i) => { s.id = "section_" + (i + 1); });
+    }
+    function autoGrow(e) {
+      e.target.style.height = "auto";
+      e.target.style.height = e.target.scrollHeight + "px";
+    }
+    function preview(text) {
+      if (!text) return;
+      new Audio(`/api/scripts/tts-preview?text=${encodeURIComponent(text)}&voice=${voice.value}`).play();
+    }
+
+    function bindSortables() {
+      const secList = document.getElementById("sec-list");
+      if (secList && !secList._sortable) {
+        secList._sortable = Sortable.create(secList, {
+          handle: "[data-handle]",
+          onEnd({ oldIndex, newIndex }) {
+            if (oldIndex === newIndex) return;
+            const arr = script.value.sections;
+            const [m] = arr.splice(oldIndex, 1);
+            arr.splice(newIndex, 0, m);
+            activeIdx.value = newIndex;
+            renumber(); touch();
+          },
+        });
+      }
+      const lineList = document.getElementById("line-list");
+      if (lineList && !lineList._sortable) {
+        lineList._sortable = Sortable.create(lineList, {
+          handle: "[data-handle]",
+          onEnd({ oldIndex, newIndex }) {
+            if (oldIndex === newIndex) return;
+            const arr = sec.value.lines;
+            const [m] = arr.splice(oldIndex, 1);
+            arr.splice(newIndex, 0, m);
+            touch();
+          },
+        });
+      }
+    }
+
+    async function generate() {
+      genMsg.value = "生成中(分批,约 1-2 分钟)…";
+      const body = { topic: draft.topic, sections: draft.sections, name: draft.name };
+      const r = await fetch("/api/scripts/generate", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const { job_id } = await r.json();
+      genJob.value = job_id;
+      pollGen(job_id);
+    }
+    async function pollGen(id) {
+      const job = await (await fetch("/api/jobs/" + id)).json();
+      if (job.status === "running") { setTimeout(() => pollGen(id), 2500); return; }
+      genJob.value = null;
+      genMsg.value = job.status === "done" ? "初稿完成" : "生成失败(可稍后续写)";
+      await loadList();
+      open(draft.name + ".json");
+    }
+
+    onMounted(async () => {
+      loadList();
+      try {
+        const st = await (await fetch("/api/settings")).json();
+        if (st.tts_voice) voice.value = st.tts_voice;
+      } catch {}
+    });
+
+    return {
+      scripts, script, current, activeIdx, overview, saveState, genJob, genMsg, draft,
+      sec, totalLines, estMinutes, estSec, estLines,
+      generate, open, touch, addSection, delSection, splitSection, mergeUp,
+      addLine, delLine, moveLine, autoGrow, preview,
+    };
+  },
+};

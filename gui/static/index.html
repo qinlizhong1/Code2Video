@@ -2,9 +2,35 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Code2Video</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code2Video 工作台</title>
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div id="app"></div>
+<div id="app">
+  <aside class="sidebar">
+    <div class="logo">🎬 Code2Video</div>
+    <nav>
+      <a v-for="item in nav" :key="item.view" :class="{active: view===item.view}" :href="'#/'+item.view">
+        <span class="ico">{{ item.ico }}</span>{{ item.label }}
+        <span v-if="item.view==='jobs' && badge" class="badge">{{ badge }}</span>
+      </a>
+    </nav>
+    <div class="side-foot">本地服务 · <a href="#" @click.prevent="refreshBadge">刷新状态</a></div>
+  </aside>
+  <main class="main">
+    <script-editor v-if="view==='scripts'"></script-editor>
+    <jobs-page v-if="view==='jobs'"></jobs-page>
+    <library-page v-if="view==='library'"></library-page>
+    <settings-page v-if="view==='settings'"></settings-page>
+  </main>
+</div>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/vendor/Sortable.min.js"></script>
+<script src="/components/script-editor.js"></script>
+<script src="/components/jobs-page.js"></script>
+<script src="/components/library-page.js"></script>
+<script src="/components/settings-page.js"></script>
+<script src="/app.js"></script>
 </body>
 </html>

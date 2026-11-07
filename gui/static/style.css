@@ -1,0 +1,73 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: "PingFang SC", -apple-system, sans-serif; background: #f4f5f7; color: #222; }
+
+#app { display: flex; height: 100vh; }
+.sidebar { width: 200px; background: #1d2230; color: #cfd6e4; display: flex; flex-direction: column; }
+.sidebar .logo { padding: 18px 16px; font-weight: 700; font-size: 16px; color: #fff; }
+.sidebar nav a { display: flex; align-items: center; gap: 8px; padding: 11px 16px; color: #cfd6e4; text-decoration: none; font-size: 14px; }
+.sidebar nav a.active, .sidebar nav a:hover { background: #2a3247; color: #fff; }
+.sidebar .badge { margin-left: auto; background: #4a9d6f; color: #fff; border-radius: 9px; font-size: 11px; padding: 1px 7px; }
+.side-foot { margin-top: auto; padding: 12px 16px; font-size: 12px; opacity: .7; }
+.side-foot a { color: #9fc3ff; }
+
+.main { flex: 1; overflow: auto; padding: 20px 24px; }
+h2 { margin: 0 0 4px; font-size: 20px; }
+.subtitle { color: #777; font-size: 13px; margin-bottom: 16px; }
+
+button { cursor: pointer; border: 1px solid #c9ced8; background: #fff; border-radius: 6px; padding: 6px 12px; font-size: 13px; }
+button.primary { background: #3b6fe0; border-color: #3b6fe0; color: #fff; }
+button.danger { color: #c0392b; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+input, select, textarea { border: 1px solid #c9ced8; border-radius: 6px; padding: 6px 9px; font-size: 13px; font-family: inherit; }
+
+.card { background: #fff; border-radius: 10px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.06); margin-bottom: 14px; }
+
+/* 讲稿工作台 */
+.workbench { display: flex; gap: 16px; height: calc(100vh - 40px); }
+.outline-col { width: 320px; display: flex; flex-direction: column; gap: 12px; }
+.detail-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+.script-list-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+.script-list-item:hover { background: #f0f3fa; }
+.script-list-item.active { background: #e8efff; border-color: #b7ccff; }
+.script-list-item .meta { color: #888; font-size: 12px; margin-left: auto; }
+
+.sec-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.sec-item:hover { background: #f0f3fa; }
+.sec-item.active { background: #e8efff; }
+.sec-item .num { color: #4a7; font-weight: 700; width: 24px; }
+.sec-item .meta { color: #999; font-size: 12px; margin-left: auto; }
+.drag-handle { cursor: grab; color: #aab; }
+
+.line-row { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+.line-row textarea { flex: 1; resize: vertical; min-height: 38px; line-height: 1.5; }
+.line-ops { display: flex; gap: 2px; flex-direction: column; }
+.line-ops button { padding: 2px 7px; font-size: 12px; }
+
+.stats-bar { color: #667; font-size: 13px; padding: 8px 2px; display: flex; gap: 14px; }
+.save-state { margin-left: auto; color: #4a9d6f; }
+
+.gen-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.gen-form input { width: 150px; }
+
+/* 任务页 */
+.stepper { display: flex; gap: 6px; margin: 12px 0; flex-wrap: wrap; }
+.step { padding: 4px 12px; border-radius: 12px; font-size: 12px; background: #e6e8ee; color: #889; }
+.step.active { background: #3b6fe0; color: #fff; }
+.step.done { background: #4a9d6f; color: #fff; }
+.grid-sections { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; }
+.cell { border-radius: 8px; padding: 8px 6px; text-align: center; font-size: 12px; background: #e9ebf1; color: #778; }
+.cell.coding { background: #ffe9b8; color: #8a6d1a; }
+.cell.done { background: #d7f0e0; color: #256b43; }
+.cell.failed { background: #f8d7d5; color: #8c2f26; }
+.log-box { background: #14181f; color: #cfe3d0; font-family: ui-monospace, Menlo, monospace; font-size: 12px; border-radius: 8px; padding: 10px; height: 260px; overflow: auto; white-space: pre-wrap; }
+
+/* 作品库 */
+.case-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.case-card { background: #fff; border-radius: 10px; padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.06); cursor: pointer; }
+.case-card h3 { margin: 0 0 6px; font-size: 15px; }
+video { width: 100%; border-radius: 8px; background: #000; }
+
+.row { display: flex; gap: 10px; align-items: center; }
+.muted { color: #889; font-size: 12px; }
+.tag { display: inline-block; background: #eef1f7; border-radius: 6px; padding: 1px 8px; font-size: 12px; color: #667; margin-right: 6px; }
