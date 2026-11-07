@@ -1,6 +1,7 @@
 import re
 import argparse
 import json
+import os
 import time
 import random
 import shutil
@@ -661,6 +662,46 @@ class TeachingVideoAgent:
             print(f"❌ {self.learning_topic} {section_id} render process exception: {str(e)}")
             return False
 
+    def regen_section(self, section_id: str):
+        """Regenerate one section from the case's frozen storyboard: drop its old code
+        and video, then rerun code generation + rendering (with self-healing)."""
+        storyboard_path = self.output_dir / "storyboard.json"
+        if not storyboard_path.exists():
+            raise ValueError(f"storyboard.json not found: {self.output_dir}")
+        sections = json.loads(storyboard_path.read_text(encoding="utf-8"))["sections"]
+        match = [s for s in sections if s.get("id") == section_id]
+        if not match:
+            raise ValueError(f"{section_id} not found in storyboard")
+
+        section = Section(
+            id=match[0]["id"],
+            title=match[0]["title"],
+            lecture_lines=match[0].get("lecture_lines", []),
+            animations=match[0]["animations"],
+        )
+
+        code_file = self.output_dir / f"{section_id}.py"
+        if code_file.exists():
+            code_file.unlink()
+        media_dir = self.output_dir / "media" / "videos" / section_id
+        if media_dir.exists():
+            shutil.rmtree(media_dir)
+        self.section_codes.pop(section_id, None)
+        self.section_videos.pop(section_id, None)
+
+        if not self.render_section(section):
+            raise ValueError(f"{section_id} regeneration failed")
+
+        video = None
+        for quality in ("1080p60", "720p30", "480p15"):
+            p = media_dir / quality / f"{section_id.title().replace('_', '')}Scene.mp4"
+            if p.exists():
+                video = p
+                break
+        suffix = f": {video}" if video else ""
+        print(f"✅ {section_id} regenerated{suffix}")
+        return video
+
     def render_section_worker(self, section_data) -> Tuple[str, bool, Optional[str]]:
         section_id = "unknown"
         try:
@@ -940,6 +981,8 @@ def build_and_parse_args():
     parser.add_argument("--max_concepts", type=int, help="Limit # concepts for a quick run, -1 for all", default=-1)
     parser.add_argument("--knowledge_point", type=str, help="if knowledge_file not given, can ignore", default=None)
     parser.add_argument("--script_file", type=str, default=None, help="authoritative narration script JSON; drives outline & storyboard")
+    parser.add_argument("--regen_section", type=str, default=None, help="regenerate a single section (e.g. section_5) from the case's frozen storyboard")
+    parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section")
 
     return parser.parse_args()
 
@@ -954,6 +997,32 @@ if __name__ == "__main__":
         if not args.knowledge_point:
             args.knowledge_point = json.loads(script_path.read_text(encoding="utf-8"))["topic"]
         print(f"📜 Script-driven mode: {script_path}")
+
+    if args.regen_section:
+        import sys as _sys
+
+        from gpt_request import request_claude_token
+
+        # 直接以 venv 解释器启动时 PATH 里没有 manim/ffmpeg,补上
+        # (不 resolve:python 是指向 uv 托管解释器的符号链接,resolve 会跳到别处)
+        _venv_bin = Path(os.path.abspath(_sys.executable)).parent
+        os.environ["PATH"] = f"{_venv_bin}{os.pathsep}{os.environ.get('PATH', '')}"
+
+        case_dir = Path(args.case_dir).resolve() if args.case_dir else None
+        if not case_dir or not case_dir.exists():
+            raise SystemExit(f"case dir not found: {args.case_dir}")
+        cfg = RunConfig(api=request_claude_token, use_feedback=args.use_feedback, use_assets=False)
+        inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
+        stray_dir = inst.output_dir
+        inst.output_dir = case_dir
+        if stray_dir != case_dir and stray_dir.exists() and not any(stray_dir.iterdir()):
+            stray_dir.rmdir()
+        try:
+            inst.regen_section(args.regen_section)
+        except ValueError as e:
+            print(f"❌ {e}")
+            raise SystemExit(2)
+        raise SystemExit(0)
 
     api, folder_name = get_api_and_output(args.API)
     folder = Path(__file__).resolve().parent / "CASES" / f"{args.folder_prefix}_{folder_name}"

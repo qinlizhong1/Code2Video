@@ -74,6 +74,24 @@ def test_done_status_on_exit_zero(mgr):
     assert mgr.get(job_id)["status"] == "done"
 
 
+def test_subprocess_env_includes_venv_bin(tmp_path):
+    from pathlib import Path as P
+
+    fake_bin = tmp_path / "fakevenv" / "bin"
+    fake_bin.mkdir(parents=True)
+    m = JobManager(venv_py=str(fake_bin / "python"), src_dir=str(tmp_path), state_path=tmp_path / "state.json")
+    try:
+        job_id = m.start("test", ["/bin/sh", "-c", "echo PATH=$PATH; sleep 30"])
+        gen = m.events(job_id)
+        seen = _drain_until(gen, lambda x: x.get("log", "").startswith("PATH="))
+        path_line = next(x["log"] for x in seen if x.get("log", "").startswith("PATH="))
+        assert path_line.startswith(f"PATH={fake_bin}:")
+    finally:
+        for j in list(m._jobs.values()):
+            if j.status == "running":
+                m.cancel(j.id)
+
+
 def test_recover_marks_dead_interrupted(mgr, tmp_path):
     state = {"jobs": [{"id": "j-old", "kind": "pipeline", "mutex": None, "pid": 999999, "status": "running", "started_at": 1}]}
     (tmp_path / "gui_state.json").write_text(json.dumps(state))

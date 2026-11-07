@@ -65,6 +65,10 @@ class JobManager:
         with self._global:
             if mutex and mutex in self._mutexes:
                 raise MutexHeldError(f"another '{mutex}' job is running")
+            env = dict(os.environ)
+            venv_bin = str(Path(self.venv_py).parent)
+            if venv_bin not in env.get("PATH", ""):
+                env["PATH"] = venv_bin + os.pathsep + env.get("PATH", "")
             proc = subprocess.Popen(
                 cmd,
                 cwd=self.src_dir,
@@ -72,6 +76,7 @@ class JobManager:
                 stderr=subprocess.STDOUT,
                 text=True,
                 start_new_session=True,
+                env=env,
             )
             job_id = uuid.uuid4().hex[:12]
             job = _Job(job_id, kind, mutex, proc)
