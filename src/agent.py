@@ -2,6 +2,7 @@ import re
 import argparse
 import json
 import os
+import tempfile
 import time
 import random
 import shutil
@@ -14,8 +15,48 @@ from concurrent.futures import ProcessPoolExecutor, as_completed, ThreadPoolExec
 from gpt_request import *
 from prompts import *
 from prompts import get_prompt3_code_blender  # 未列入 prompts.__all__ 的显式导入
+from gpt_request import request_vlm_images
 
 BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
+
+
+def ffprobe_duration(path) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    return float(out)
+
+
+def semantic_frame_times(duration_s: float, n_lines: int) -> list:
+    """每行时间窗的中点抽帧;glm-4v-flash 单请求最多 5 图,超出则均匀采样 5 行。"""
+    if n_lines <= 0:
+        return []
+    if n_lines > 5:
+        idx = [round(i * (n_lines - 1) / 4) for i in range(5)]
+        return [(i + 0.5) * duration_s / n_lines for i in idx]
+    return [(i + 0.5) * duration_s / n_lines for i in range(n_lines)]
+
+
+def extract_frames(video_path, times: list, work_dir=None) -> list:
+    import cv2
+
+    work_dir = Path(work_dir or tempfile.mkdtemp(prefix="sem_frames_"))
+    work_dir.mkdir(parents=True, exist_ok=True)
+    cap = cv2.VideoCapture(str(video_path))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 15
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    paths = []
+    for k, t in enumerate(times):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, min(int(t * fps), total - 1))
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        p = work_dir / f"frame_{k}.png"
+        cv2.imwrite(str(p), frame)
+        paths.append(str(p))
+    cap.release()
+    return paths
 from utils import *
 from scope_refine import *
 from external_assets import process_storyboard_with_assets
@@ -526,6 +567,9 @@ class TeachingVideoAgent:
     def get_mllm_feedback(self, section: Section, video_path: str, round_number: int = 1) -> VideoFeedback:
         print(f"🤖 {self.learning_topic} Using MLLM to analyze video ({round_number}/{self.feedback_rounds}): {section.id}")
 
+        if round_number == 1:
+            return self._semantic_feedback(section, video_path)
+
         current_code = self.section_codes[section.id]
         positions = self.extractor.extract_grid_positions(current_code)
         position_table = self.extractor.generate_position_table(positions)
@@ -581,6 +625,56 @@ class TeachingVideoAgent:
                 suggested_improvements=[],
                 raw_response=f"Error: {str(e)}",
             )
+
+    def _section_narration_lines(self, section: Section) -> list:
+        if getattr(self, "narration_script", None):
+            for s in self.narration_script.get("sections", []):
+                if s.get("id") == section.id and s.get("lines"):
+                    return s["lines"]
+        return section.lecture_lines
+
+    def _semantic_feedback(self, section: Section, video_path: str) -> VideoFeedback:
+        """轮 1:讲稿行语义 × 该行时间窗抽帧 的一致性检查(两引擎共用)。"""
+        try:
+            lines = self._section_narration_lines(section)
+            duration = ffprobe_duration(video_path)
+            times = semantic_frame_times(duration, len(lines))
+            frames = extract_frames(video_path, times)
+            prompt = get_prompt4_semantic(lines)
+            response = request_vlm_images(prompt, frames)
+            content = extract_answer_from_response(response)
+
+            has_issues, improvements = False, []
+            try:
+                data = json.loads(extract_json_from_markdown(content))
+                matches = data.get("matches", data.get("match", []))
+                issues = data.get("issues", [])
+                for i, ok in enumerate(matches):
+                    if not ok and i < len(lines):
+                        issue = issues[i] if i < len(issues) and issues[i] else "画面未展示该行语义"
+                        improvements.append(
+                            f"[SEMANTIC] Problem: 第{i + 1}行讲稿「{lines[i]}」画面不匹配——{issue}; "
+                            f"Solution: 按该行讲稿语义重写这一段动画"
+                        )
+                        has_issues = True
+            except (json.JSONDecodeError, AttributeError, TypeError):
+                print(f"⚠️ {self.learning_topic} 语义检查 JSON 解析失败,本轮跳过")
+
+            print(f"🧠 {self.learning_topic} {section.id} 语义检查: "
+                  f"{'发现 ' + str(len(improvements)) + ' 处不匹配' if has_issues else '全部匹配'}")
+            feedback = VideoFeedback(
+                section_id=section.id, video_path=video_path,
+                has_issues=has_issues, suggested_improvements=improvements,
+                raw_response=content,
+            )
+        except Exception as e:
+            print(f"❌ {self.learning_topic} 语义检查失败({e}),视为无问题继续")
+            feedback = VideoFeedback(
+                section_id=section.id, video_path=video_path,
+                has_issues=False, suggested_improvements=[], raw_response=str(e),
+            )
+        self.video_feedbacks[f"{section.id}_round{1}"] = feedback
+        return feedback
 
     def optimize_with_feedback(self, section: Section, feedback: VideoFeedback) -> bool:
         """Optimize the code based on feedback from the MLLM"""

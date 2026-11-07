@@ -143,6 +143,36 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
     return None, usage_info
 
 
+def request_vlm_images(prompt: str, image_paths: list, log_id=None, max_tokens: int = 800, max_retries: int = 3):
+    """Multi-image VLM request (glm-4v-flash caps at 5 images per call)."""
+    base_url = cfg("gemini", "base_url")
+    api_key = cfg("gemini", "api_key")
+    client = OpenAI(base_url=base_url, api_key=api_key)
+    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap
+
+    content = [{"type": "text", "text": prompt}]
+    for p in image_paths[:5]:
+        with open(p, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+        content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+
+    retry_count = 0
+    while retry_count < max_retries:
+        try:
+            return client.chat.completions.create(
+                model=cfg("gemini", "model"),
+                messages=[{"role": "user", "content": content}],
+                max_tokens=max_tokens,
+            )
+        except Exception as e:
+            retry_count += 1
+            if retry_count >= max_retries:
+                raise Exception(f"VLM request failed after {max_retries} attempts. Last error: {str(e)}")
+            delay = (2**retry_count) * 0.3 + random.random() * 0.2
+            print(f"VLM retry {retry_count}/{max_retries} after error: {e}, waiting {delay:.2f}s...")
+            time.sleep(delay)
+
+
 def request_gemini_with_video(prompt: str, video_path: str, log_id=None, max_tokens: int = 10000, max_retries: int = 3):
     """
     Makes a multimodal request to the Gemini-2.5 model using video + text.
