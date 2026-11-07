@@ -11,7 +11,9 @@ timeline assembly so subtitles track actual speech onsets (±50ms).
 
 import argparse
 import asyncio
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +42,22 @@ def tts_line(text: str, out_path: Path, voice: str) -> None:
     asyncio.run(_synth())
 
 
+def _cache_key(text: str, voice: str) -> str:
+    return hashlib.sha256((text + voice).encode()).hexdigest()[:16]
+
+
+def tts_line_cached(text: str, out_path: Path, voice: str, cache_dir: Path = None) -> None:
+    if cache_dir is not None:
+        cached = Path(cache_dir) / f"{_cache_key(text, voice)}.mp3"
+        if cached.exists():
+            shutil.copyfile(cached, out_path)
+            return
+    tts_line(text, out_path, voice)
+    if cache_dir is not None:
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(out_path, Path(cache_dir) / f"{_cache_key(text, voice)}.mp3")
+
+
 def trim_silence(seg, silence_thresh=-40, margin_ms=80):
     """edge-tts mp3s carry ~0.2s head / ~0.5s tail silence; measure speech only."""
     from pydub.silence import detect_leading_silence
@@ -50,7 +68,7 @@ def trim_silence(seg, silence_thresh=-40, margin_ms=80):
     return trimmed
 
 
-def build_section_audio(lines, work_dir: Path, voice: str):
+def build_section_audio(lines, work_dir: Path, voice: str, cache_dir: Path = None):
     """Synthesize lines, trim silence, join with gaps.
 
     Returns (wav_path, [(start_ms, speech_ms) per line], total_ms).
@@ -63,7 +81,7 @@ def build_section_audio(lines, work_dir: Path, voice: str):
     silence = AudioSegment.silent(duration=GAP_MS)
     for i, line in enumerate(lines):
         mp3 = work_dir / f"line_{i}.mp3"
-        tts_line(line, mp3, voice)
+        tts_line_cached(line, mp3, voice, cache_dir=cache_dir)
         seg = trim_silence(AudioSegment.from_file(str(mp3)))
         timeline.append((cursor, len(seg)))
         parts.append(seg)
@@ -86,7 +104,7 @@ def find_section_video(case_dir: Path, section_id: str) -> Path:
     raise FileNotFoundError(f"video for {section_id} not found under {case_dir}/media/videos")
 
 
-def process_section(case_dir: Path, section: dict, lines: list, voice: str, work_root: Path):
+def process_section(case_dir: Path, section: dict, lines: list, voice: str, work_root: Path, cache_dir: Path = None):
     """Returns (voiced_mp4_path, srt_entries, final_duration_s)."""
     from pydub import AudioSegment
 
@@ -95,7 +113,7 @@ def process_section(case_dir: Path, section: dict, lines: list, voice: str, work
     work = work_root / sid
     work.mkdir(parents=True, exist_ok=True)
 
-    wav, timeline, audio_ms = build_section_audio(lines, work, voice)
+    wav, timeline, audio_ms = build_section_audio(lines, work, voice, cache_dir=cache_dir)
     video_s = ffprobe_duration(video)
     audio_s = audio_ms / 1000.0
 
@@ -155,6 +173,7 @@ def main():
     ap.add_argument("--script", default=None, help="narration script JSON (default: case_dir/narration_script.json)")
     ap.add_argument("--voice", default="zh-CN-XiaoxiaoNeural")
     ap.add_argument("--subtitle-font", default="PingFang SC")
+    ap.add_argument("--tts-cache", type=Path, default=None, help="shared per-line TTS cache dir (keyed by text+voice)")
     args = ap.parse_args()
 
     case_dir = args.case_dir.resolve()
@@ -170,7 +189,7 @@ def main():
     offset = 0.0
     for section in sections:
         lines = line_sources.get(section["id"]) or section.get("lecture_lines", [])
-        voiced, entries, final_s = process_section(case_dir, section, lines, args.voice, work_root)
+        voiced, entries, final_s = process_section(case_dir, section, lines, args.voice, work_root, cache_dir=args.tts_cache)
         voiced_paths.append(voiced)
         for start, end, text in entries:
             all_entries.append((offset + start, offset + end, text))
