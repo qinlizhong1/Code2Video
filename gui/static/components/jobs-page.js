@@ -1,3 +1,178 @@
 const JobsPage = {
-  template: `<div><h2>生成任务</h2><p class="subtitle">Task 12 实现</p></div>`,
+  template: `
+<div>
+  <h2>生成任务</h2>
+  <p class="subtitle">从讲稿生成视频 → 配音字幕,全程在此跟踪;任务在后台运行,关闭浏览器不影响。</p>
+
+  <div class="card">
+    <div class="row">
+      <span>讲稿:</span>
+      <select v-model="form.script_name" style="min-width:220px">
+        <option v-for="s in scripts" :value="s.name">{{ s.topic }}({{ s.sections }}节)</option>
+      </select>
+      <span>输出前缀:</span>
+      <input v-model="form.prefix" placeholder="如 V1">
+      <label class="row" style="gap:4px"><input type="checkbox" v-model="form.feedback"> Critic 反馈(更慢,排版更优)</label>
+      <button class="primary" :disabled="!form.script_name || starting" @click="startPipeline">{{ starting ? '启动中…' : '▶ 开始生成' }}</button>
+      <span class="muted" v-if="mutexMsg" style="color:#c0392b">{{ mutexMsg }}</span>
+    </div>
+  </div>
+
+  <div class="card" v-if="active">
+    <div class="row">
+      <b>任务 {{ active.kind }}</b>
+      <span class="tag">{{ active.status }}</span>
+      <span class="muted">{{ active.id }}</span>
+      <div style="margin-left:auto" class="row">
+        <button v-if="active.status==='running'" class="danger" @click="cancel">取消任务</button>
+        <button v-if="videoDone && !ppStarted" class="primary" @click="startPostprocess">🎙 配音 + 字幕</button>
+      </div>
+    </div>
+
+    <div class="stepper">
+      <div v-for="(name, i) in steps" :key="i" class="step" :class="{done: stepIdx>i, active: stepIdx===i }">{{ name }}</div>
+    </div>
+
+    <div class="grid-sections" style="margin-bottom:12px">
+      <div v-for="c in cells" :key="c.id" class="cell" :class="c.state" :title="c.hint">{{ c.id.replace('section_','第') + '节' }}</div>
+    </div>
+
+    <div class="row" style="margin-bottom:6px">
+      <span class="muted">实时日志</span>
+      <label class="row" style="margin-left:auto;gap:4px"><input type="checkbox" v-model="follow"> 自动滚动</label>
+    </div>
+    <div class="log-box" ref="logBox">{{ logs.join("\\n") }}</div>
+
+    <div v-if="finalVideo" style="margin-top:10px">
+      ✅ 成片:<a :href="'/api/cases-media/' + rel(finalVideo)" target="_blank">{{ finalVideo }}</a>
+      <a href="#/library" style="margin-left:12px">→ 前往作品库</a>
+    </div>
+  </div>
+
+  <div class="card" v-else-if="jobs.length">
+    <h3 style="margin:0 0 10px;font-size:15px">历史任务</h3>
+    <div v-for="j in jobs" :key="j.id" class="row" style="padding:6px 0">
+      <span class="tag">{{ j.kind }}</span><span>{{ j.id }}</span>
+      <span class="muted">{{ j.status }}</span>
+      <span class="muted" style="margin-left:auto">{{ new Date(j.started_at*1000).toLocaleString() }}</span>
+      <button v-if="j.status==='running'" class="danger" @click="cancelId(j.id)">取消</button>
+    </div>
+  </div>
+</div>
+`,
+  setup() {
+    const scripts = ref([]);
+    const jobs = ref([]);
+    const form = Vue.reactive({ script_name: "", prefix: "GUI" + Date.now().toString(36).slice(-4).toUpperCase(), feedback: true });
+    const starting = ref(false);
+    const mutexMsg = ref("");
+    const active = ref(null);
+    const logs = ref([]);
+    const follow = ref(true);
+    const chunk = ref(null);
+    const cells = ref([]);
+    const videoDone = ref(false);
+    const finalVideo = ref("");
+    const ppStarted = ref(false);
+    const logBox = ref(null);
+    const steps = ["讲稿", "分镜", "逐节渲染", "合并视频", "配音字幕", "成片"];
+    const stepIdx = ref(0);
+    let es = null;
+    let activeId = null;
+
+    const CHUNK_TOTAL = 4; // 每 chunk 4 节
+
+    async function loadScripts() {
+      scripts.value = await (await fetch("/api/scripts")).json();
+      if (!form.script_name && scripts.value.length) form.script_name = scripts.value[0].name;
+    }
+    async function loadJobs() {
+      jobs.value = await (await fetch("/api/jobs")).json();
+      const run = jobs.value.filter(j => j.status === "running" && ["pipeline", "postprocess", "regen"].includes(j.kind));
+      if (run.length && activeId !== run[0].id) subscribe(run[0].id);
+    }
+    function rel(p) { const i = p.indexOf("CASES/"); return p.slice(i + 6); }
+
+    function handleEvent(ev) {
+      if (ev.type === "chunk") { chunk.value = ev; stepIdx.value = Math.max(stepIdx.value, 1); ensureCells(ev.total); }
+      if (ev.type === "section_debug") { stepIdx.value = Math.max(stepIdx.value, 2); setCell(ev.section, "coding", `调试第 ${ev.attempt}/${ev.max} 次`); }
+      if (ev.type === "section_done") setCell(ev.section, "coding", "完成");
+      if (ev.type === "render_ok") { setCell(ev.section, "done", "渲染完成"); stepIdx.value = Math.max(stepIdx.value, 2); }
+      if (ev.type === "video_done") { videoDone.value = true; stepIdx.value = 4; }
+      if (ev.type === "voice_done") { stepIdx.value = 4; setCell(ev.section, "done", "配音完成"); }
+      if (ev.type === "final_done") { finalVideo.value = ev.path; stepIdx.value = 5; }
+    }
+    function ensureCells(total) {
+      if (!cells.value.length) {
+        cells.value = Array.from({ length: total }, (_, i) => ({ id: "section_" + (i + 1), state: "", hint: "" }));
+      }
+    }
+    function setCell(id, state, hint) {
+      const c = cells.value.find(c => c.id === id);
+      if (c) { c.state = state; c.hint = hint; }
+    }
+
+    function subscribe(id) {
+      activeId = id;
+      logs.value = [];
+      if (es) es.close();
+      es = new EventSource("/api/jobs/" + id + "/events");
+      es.onmessage = (m) => {
+        const data = JSON.parse(m.data);
+        if (data.log !== undefined) logs.value.push(data.log);
+        if (data.event) handleEvent(data.event);
+        if (follow.value) Vue.nextTick(() => { if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight; });
+        if (logs.value.length > 800) logs.value.splice(0, logs.value.length - 800);
+      };
+      es.onerror = () => { es.close(); es = null; setTimeout(() => { if (activeId) subscribe(activeId); }, 3000); };
+      pollStatus();
+    }
+    async function pollStatus() {
+      if (!activeId) return;
+      const j = await (await fetch("/api/jobs/" + activeId)).json();
+      if (j) active.value = j;
+      if (j && j.status === "running") setTimeout(pollStatus, 2500);
+      else if (es) { es.close(); es = null; }
+    }
+
+    async function startPipeline() {
+      starting.value = true; mutexMsg.value = "";
+      const r = await fetch("/api/jobs/pipeline", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      starting.value = false;
+      if (r.status === 409) { mutexMsg.value = "已有生成任务在运行"; return; }
+      const { job_id } = await r.json();
+      cells.value = []; videoDone.value = false; finalVideo.value = ""; ppStarted.value = false; stepIdx.value = 0;
+      subscribe(job_id);
+    }
+    async function startPostprocess() {
+      ppStarted.value = true;
+      // 找到该前缀最新 case
+      const cases = await (await fetch("/api/cases")).json();
+      const mine = cases.find(c => c.prefix.startsWith(form.prefix) || c.prefix.includes(form.prefix));
+      const caseDir = mine ? mine.prefix + "/" + mine.dir_name : "";
+      const r = await fetch("/api/jobs/postprocess", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ case_dir: caseDir }),
+      });
+      const { job_id } = await r.json();
+      stepIdx.value = 4;
+      subscribe(job_id);
+    }
+    async function cancel() { if (activeId) cancelId(activeId); }
+    async function cancelId(id) {
+      await fetch("/api/jobs/" + id + "/cancel", { method: "POST" });
+      loadJobs();
+    }
+
+    onMounted(() => { loadScripts(); loadJobs(); setInterval(loadJobs, 4000); });
+
+    return {
+      scripts, jobs, form, starting, mutexMsg, active, logs, follow, cells,
+      videoDone, finalVideo, ppStarted, logBox, steps, stepIdx,
+      startPipeline, startPostprocess, cancel, cancelId, rel,
+    };
+  },
 };
