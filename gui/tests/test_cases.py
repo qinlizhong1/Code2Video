@@ -1,0 +1,37 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import cases as cases_mod
+
+
+def _make_case(case: Path):
+    (case / "media" / "videos" / "section_1" / "480p15").mkdir(parents=True)
+    (case / "media" / "videos" / "section_1" / "480p15" / "Section1Scene.mp4").write_bytes(b"\x00" * 1024)
+    (case / "storyboard.json").write_text(
+        '{"sections": [{"id": "section_1", "title": "甲", "lecture_lines": ["行一"], "animations": ["A1"]}]}',
+        encoding="utf-8",
+    )
+    (case / "outline.json").write_text('{"topic": "主题", "target_audience": "x", "sections": []}', encoding="utf-8")
+    (case / "主题_voiced_subbed.mp4").write_bytes(b"\x00" * 2048)
+    return case
+
+
+def test_list_cases_summary(tmp_path):
+    _make_case(tmp_path / "P1_CLAUDE" / "0-主题")
+    items = cases_mod.list_cases(tmp_path)
+    assert len(items) == 1
+    item = items[0]
+    assert item["prefix"] == "P1_CLAUDE"
+    assert item["topic"] == "主题"
+    assert item["sections"] == 1
+    assert item["final_video"].endswith(".mp4")
+
+
+def test_case_detail_sections(tmp_path):
+    case = _make_case(tmp_path / "P1_CLAUDE" / "0-主题")
+    detail = cases_mod.case_detail(case)
+    assert detail["sections"][0]["id"] == "section_1"
+    assert detail["sections"][0]["video"].endswith("Section1Scene.mp4")
+    assert detail["final_video"] is not None

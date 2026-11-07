@@ -1,0 +1,106 @@
+"""Job endpoints: start pipeline/postprocess/regen, list, cancel, SSE stream."""
+
+import json
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+
+from jobs import MutexHeldError
+
+router = APIRouter(prefix="/api/jobs", tags=["jobs"])
+
+
+def _jobs(request: Request):
+    return request.app.state.jobs
+
+
+def _resolve_case(request: Request, case_dir: str) -> str:
+    """Resolve a case dir inside the CASES root; reject escapes."""
+    root = Path(request.app.state.cases_root).resolve()
+    p = (root / case_dir).resolve()
+    if not str(p).startswith(str(root)):
+        raise HTTPException(status_code=403, detail="路径越界")
+    return str(p)
+
+
+@router.post("/pipeline")
+def start_pipeline(request: Request, body: dict):
+    script = request.app.state.store_dir / body["script_name"]
+    if not script.exists():
+        raise HTTPException(status_code=404, detail=f"讲稿不存在: {body['script_name']}")
+    prefix = body.get("prefix") or "GUI"
+    feedback = body.get("feedback", False)
+    cmd = [
+        request.app.state.venv_py, "agent.py",
+        "--API", "claude",
+        "--folder_prefix", prefix,
+        "--script_file", str(script),
+        "--parallel", "--no_assets",
+        "--use_feedback" if feedback else "--no_feedback",
+    ]
+    try:
+        job_id = _jobs(request).start("pipeline", cmd, mutex="pipeline")
+    except MutexHeldError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"job_id": job_id}
+
+
+@router.post("/postprocess")
+def start_postprocess(request: Request, body: dict):
+    case = _resolve_case(request, body["case_dir"])
+    tts_cache = str(Path(request.app.state.cases_root).parent / "tts_cache")
+    cmd = [request.app.state.venv_py, "postprocess_voice.py", case, "--tts-cache", tts_cache]
+    try:
+        job_id = _jobs(request).start("postprocess", cmd, mutex="postprocess")
+    except MutexHeldError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"job_id": job_id}
+
+
+@router.post("/regen")
+def start_regen(request: Request, body: dict):
+    case = _resolve_case(request, body["case_dir"])
+    cmd = [
+        request.app.state.venv_py, "agent.py",
+        "--regen_section", body["section_id"],
+        "--case_dir", case,
+        "--no_feedback",
+    ]
+    try:
+        job_id = _jobs(request).start("regen", cmd, mutex="pipeline")
+    except MutexHeldError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"job_id": job_id}
+
+
+@router.get("")
+def list_jobs(request: Request):
+    return _jobs(request).list()
+
+
+@router.get("/{job_id}")
+def get_job(job_id: str, request: Request):
+    job = _jobs(request).get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="job not found")
+    return job
+
+
+@router.post("/{job_id}/cancel")
+def cancel_job(job_id: str, request: Request):
+    ok = _jobs(request).cancel(job_id)
+    return {"cancelled": ok}
+
+
+@router.get("/{job_id}/events")
+def job_events(job_id: str, request: Request):
+    mgr = _jobs(request)
+    if not mgr.get(job_id):
+        raise HTTPException(status_code=404, detail="job not found")
+
+    def stream():
+        for msg in mgr.events(job_id):
+            yield f"data: {json.dumps(msg, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream")

@@ -1,0 +1,110 @@
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+class FakeManager:
+    def __init__(self):
+        self.calls = []
+        self.jobs = {}
+
+    def start(self, kind, cmd, mutex=None):
+        self.calls.append({"kind": kind, "cmd": cmd, "mutex": mutex})
+        return "job-42"
+
+    def get(self, job_id):
+        return {"id": job_id, "status": "running"}
+
+    def list(self):
+        return []
+
+    def log_tail(self, job_id, n=500):
+        return ["echo hi"]
+
+    def cancel(self, job_id):
+        return True
+
+    def events(self, job_id):
+        yield {"log": "echo hi"}
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    from server import create_app
+
+    cases_root = tmp_path / "CASES"
+    cases_root.mkdir()
+    (cases_root / "P1_CLAUDE" / "0-主题" / "media" / "videos" / "section_1" / "480p15").mkdir(parents=True)
+    video = cases_root / "P1_CLAUDE" / "0-主题" / "media" / "videos" / "section_1" / "480p15" / "Section1Scene.mp4"
+    video.write_bytes(b"\x00" * 3000)
+    (cases_root / "P1_CLAUDE" / "0-主题" / "storyboard.json").write_text(
+        '{"sections": [{"id": "section_1", "title": "t", "lecture_lines": ["l"], "animations": ["a"]}]}', encoding="utf-8"
+    )
+
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir()
+    (scripts_dir / "s1.json").write_text(
+        '{"topic": "T", "target_audience": "a", "sections": [{"id": "section_1", "title": "t", "lines": ["l"]}]}',
+        encoding="utf-8",
+    )
+
+    fake = FakeManager()
+    app = create_app(jobs=fake, store_dir=scripts_dir, cases_root=cases_root)
+    app.state.fake = fake
+    return TestClient(app)
+
+
+def test_pipeline_cmd_assembly(client):
+    r = client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "PX", "feedback": True})
+    assert r.status_code == 200 and r.json() == {"job_id": "job-42"}
+    call = client.app.state.fake.calls[0]
+    assert call["mutex"] == "pipeline"
+    cmd = call["cmd"]
+    assert "agent.py" in cmd and "--script_file" in cmd and "PX" in cmd and "--use_feedback" in cmd
+
+
+def test_pipeline_cmd_no_feedback_flag(client):
+    client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "PX", "feedback": False})
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    assert "--no_feedback" in cmd and "--use_feedback" not in cmd
+
+
+def test_postprocess_cmd_includes_tts_cache(client):
+    r = client.post("/api/jobs/postprocess", json={"case_dir": "P1_CLAUDE/0-主题"})
+    assert r.status_code == 200
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    assert "postprocess_voice.py" in cmd and "--tts-cache" in cmd
+
+
+def test_regen_cmd_assembly(client):
+    r = client.post("/api/jobs/regen", json={"case_dir": "P1_CLAUDE/0-主题", "section_id": "section_1"})
+    assert r.status_code == 200
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    assert "--regen_section" in cmd and "section_1" in cmd and "--case_dir" in cmd
+
+
+def test_media_range_request_206(client):
+    rel = "P1_CLAUDE/0-主题/media/videos/section_1/480p15/Section1Scene.mp4"
+    r = client.get(f"/api/cases-media/{rel}", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206
+    assert "Content-Range" in r.headers
+    assert len(r.content) == 100
+
+
+def test_path_escape_forbidden(client):
+    r = client.post("/api/jobs/postprocess", json={"case_dir": "../../etc"})
+    assert r.status_code == 403
+    r = client.get("/api/cases-media/../../etc/passwd")
+    assert r.status_code in (403, 404)
+
+
+def test_jobs_sse_endpoint(client):
+    with client.stream("GET", "/api/jobs/job-42/events") as resp:
+        assert resp.status_code == 200
+        assert "text/event-stream" in resp.headers["content-type"]
+        # 只取开头即可(SSE 为无限流)
+    assert True
