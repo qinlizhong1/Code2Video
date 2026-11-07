@@ -130,3 +130,13 @@ def test_sibling_dir_escape_forbidden(tmp_path):
     with _pytest.raises(HTTPException) as exc:
         _resolve_media(_Req(), "../CASES-evil/secret.mp4")
     assert exc.value.status_code == 403
+
+
+def test_pipeline_cmd_engine_flag(client):
+    client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "P", "feedback": False, "engine": "blender"})
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    assert "--engine" in cmd and "blender" in cmd
+    # 缺省 manim
+    client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "P2", "feedback": False})
+    cmd2 = client.app.state.fake.calls[1]["cmd"]
+    assert "--engine" not in cmd2

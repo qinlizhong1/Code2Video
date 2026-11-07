@@ -31,6 +31,7 @@ def start_pipeline(request: Request, body: dict):
         raise HTTPException(status_code=404, detail=f"讲稿不存在: {body['script_name']}")
     prefix = body.get("prefix") or "GUI"
     feedback = body.get("feedback", False)
+    engine = body.get("engine") or "manim"
     cmd = [
         request.app.state.venv_py, "agent.py",
         "--API", "claude",
@@ -39,6 +40,8 @@ def start_pipeline(request: Request, body: dict):
         "--parallel", "--no_assets",
         "--use_feedback" if feedback else "--no_feedback",
     ]
+    if engine != "manim":
+        cmd += ["--engine", engine]
     try:
         job_id = _jobs(request).start("pipeline", cmd, mutex="pipeline")
     except MutexHeldError as e:

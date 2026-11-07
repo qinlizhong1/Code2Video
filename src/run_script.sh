@@ -2,18 +2,21 @@
 set -eu
 
 # Script-driven generation: the narration script is the authoritative input.
-# Usage: sh run_script.sh <script.json> [FOLDER_PREFIX] [extra agent.py args...]
+# Usage: sh run_script.sh <script.json> [FOLDER_PREFIX] [ENGINE] [extra agent.py args...]
+#   ENGINE: manim(默认)| blender
 # Change PREFIX (or the script content implies new prefix) after editing the script.
 
 PY=python3
 ENTRY=agent.py
 
-SCRIPT="${1:?usage: sh run_script.sh <script.json> [FOLDER_PREFIX]}"
+SCRIPT="${1:?usage: sh run_script.sh <script.json> [FOLDER_PREFIX] [ENGINE]}"
 PREFIX="${2:-SCRIPT}"
-shift 2 2>/dev/null || shift 1
+ENGINE="${3:-manim}"
+shift 3 2>/dev/null || shift 2 2>/dev/null || shift 1
 
 exec "$PY" "$ENTRY" \
   --API claude \
+  --engine "$ENGINE" \
   --folder_prefix "$PREFIX" \
   --script_file "$SCRIPT" \
   --use_feedback \

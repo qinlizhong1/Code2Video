@@ -10,6 +10,11 @@ const JobsPage = {
       <select v-model="form.script_name" style="min-width:220px">
         <option v-for="s in scripts" :value="s.name">{{ s.topic }}({{ s.sections }}节)</option>
       </select>
+      <span>引擎:</span>
+      <select v-model="form.engine">
+        <option value="manim">Manim(2D 数学)</option>
+        <option value="blender">Blender(3D)</option>
+      </select>
       <span>输出前缀:</span>
       <input v-model="form.prefix" placeholder="如 V1">
       <label class="row" style="gap:4px"><input type="checkbox" v-model="form.feedback"> Critic 反馈(更慢,排版更优)</label>
@@ -63,7 +68,7 @@ const JobsPage = {
   setup() {
     const scripts = ref([]);
     const jobs = ref([]);
-    const form = Vue.reactive({ script_name: "", prefix: "GUI" + Date.now().toString(36).slice(-4).toUpperCase(), feedback: true });
+    const form = Vue.reactive({ script_name: "", prefix: "GUI" + Date.now().toString(36).slice(-4).toUpperCase(), feedback: true, engine: "manim" });
     const starting = ref(false);
     const mutexMsg = ref("");
     const active = ref(null);
