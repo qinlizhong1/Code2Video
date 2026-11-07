@@ -93,3 +93,13 @@ def test_tts_preview_returns_audio(client):
     assert r.status_code == 200
     assert "audio" in r.headers["content-type"]
     assert len(r.content) > 100
+
+
+def test_generate_missing_fields_422(client):
+    r = client.post("/api/scripts/generate", json={"topic": "x"})
+    assert r.status_code == 422
+
+
+def test_resume_missing_script_422(client):
+    r = client.post("/api/scripts/generate/resume", json={"name": "ghost", "from_section": 2})
+    assert r.status_code == 422

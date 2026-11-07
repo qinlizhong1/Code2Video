@@ -99,9 +99,14 @@ class JobManager:
                 if event:
                     msgs.append({"event": event})
                 with job.lock:
-                    for q in subs:
+                    for q in list(job.subs):
                         for m in msgs:
-                            q.put(m)
+                            try:
+                                q.put_nowait(m)
+                            except queue.Full:
+                                # 订阅者已死/阻塞,丢弃该订阅防止无界积压
+                                if q in job.subs:
+                                    job.subs.remove(q)
             rc = job.proc.wait()
         except Exception:
             rc = -1
@@ -148,7 +153,7 @@ class JobManager:
         job = self._jobs.get(job_id)
         if not job:
             return
-        q = queue.Queue()
+        q = queue.Queue(maxsize=500)
         with job.lock:
             replay = list(job.buf)
             job.subs.append(q)

@@ -108,3 +108,25 @@ def test_jobs_sse_endpoint(client):
         assert "text/event-stream" in resp.headers["content-type"]
         # 只取开头即可(SSE 为无限流)
     assert True
+
+
+def test_sibling_dir_escape_forbidden(tmp_path):
+    # CASES-evil 以 "CASES" 开头,startswith 判断会被绕过;TestClient 会归一化 ..,
+    # 因此直接对护栏函数断言。修复前:startswith 放行;修复后:is_relative_to 拒绝。
+    import pytest as _pytest
+    from fastapi import HTTPException
+
+    from routers.cases import _resolve_media
+    from routers.jobs import _resolve_case
+
+    class _Req:
+        class app:
+            class state:
+                cases_root = tmp_path / "CASES"
+
+    with _pytest.raises(HTTPException) as exc:
+        _resolve_case(_Req(), "../CASES-evil")
+    assert exc.value.status_code == 403
+    with _pytest.raises(HTTPException) as exc:
+        _resolve_media(_Req(), "../CASES-evil/secret.mp4")
+    assert exc.value.status_code == 403

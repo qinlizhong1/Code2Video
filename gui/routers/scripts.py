@@ -65,8 +65,10 @@ def _gen_cmd(request: Request, topic: str, name: str, sections: int, audience: s
 
 @router.post("/generate")
 def generate_draft(request: Request, body: dict):
-    topic = body["topic"]
-    name = body["name"]
+    topic = body.get("topic")
+    name = body.get("name")
+    if not topic or not name:
+        raise HTTPException(status_code=422, detail="topic 与 name 必填")
     sections = body.get("sections")
     if sections is None:
         minutes = body.get("minutes", 3)
@@ -79,8 +81,13 @@ def generate_draft(request: Request, body: dict):
 
 @router.post("/generate/resume")
 def resume_draft(request: Request, body: dict):
-    name = body["name"]
-    existing = load_script(_store(request), f"{name}.json")
+    name = body.get("name")
+    if not name:
+        raise HTTPException(status_code=422, detail="name 必填")
+    try:
+        existing = load_script(_store(request), f"{name}.json")
+    except InvalidScriptError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     sections = len(existing["sections"])
     audience = existing.get("target_audience", "高中生及以上")
     cmd = _gen_cmd(request, existing.get("topic", name), name, sections, audience, int(body["from_section"]))

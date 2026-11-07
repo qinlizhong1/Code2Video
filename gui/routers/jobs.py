@@ -19,7 +19,7 @@ def _resolve_case(request: Request, case_dir: str) -> str:
     """Resolve a case dir inside the CASES root; reject escapes."""
     root = Path(request.app.state.cases_root).resolve()
     p = (root / case_dir).resolve()
-    if not str(p).startswith(str(root)):
+    if not p.is_relative_to(root):
         raise HTTPException(status_code=403, detail="路径越界")
     return str(p)
 

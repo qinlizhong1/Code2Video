@@ -18,8 +18,10 @@ def _root(request: Request) -> Path:
 def _resolve_media(request: Request, rel: str) -> Path:
     root = _root(request).resolve()
     p = (root / rel).resolve()
-    if not str(p).startswith(str(root)) or not p.is_file():
-        raise HTTPException(status_code=403 if not str(p).startswith(str(root)) else 404, detail="非法路径或不存在")
+    if not p.is_relative_to(root):
+        raise HTTPException(status_code=403, detail="路径越界")
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="文件不存在")
     return p
 
 
@@ -31,7 +33,7 @@ def get_cases(request: Request):
 @router.get("/cases/detail")
 def get_case_detail(request: Request, path: str):
     p = Path(path).resolve()
-    if not str(p).startswith(str(_root(request).resolve())):
+    if not p.is_relative_to(_root(request).resolve()):
         raise HTTPException(status_code=403, detail="路径越界")
     if not p.exists():
         raise HTTPException(status_code=404, detail="case 不存在")
@@ -46,7 +48,7 @@ def get_media(rel_path: str, request: Request):
 @router.post("/cases/reveal")
 def reveal(request: Request, body: dict):
     p = Path(body["path"]).resolve()
-    if not str(p).startswith(str(_root(request).resolve())):
+    if not p.is_relative_to(_root(request).resolve()):
         raise HTTPException(status_code=403, detail="路径越界")
     subprocess.run(["open", "-R", str(p)])
     return {"revealed": str(p)}
