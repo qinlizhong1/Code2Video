@@ -80,6 +80,7 @@ def main():
     ap.add_argument("-o", "--output", type=Path, default=None)
     ap.add_argument("--sections", type=int, default=None, help="总节数(默认按 --minutes 换算,约 33s/节)")
     ap.add_argument("--minutes", type=float, default=None, help="目标成片时长(分钟),换算节数")
+    ap.add_argument("--from", dest="from_section", type=int, default=None, help="续写:从第 N 节开始(-o 文件须已有前 N-1 节)")
     ap.add_argument("--audience", default="高中生及以上、具备基本函数与坐标系知识")
     args = ap.parse_args()
 
@@ -90,6 +91,19 @@ def main():
     else:
         n = 5
 
+    out = args.output or Path(f"narration_script_{args.knowledge_point[:24].replace(' ', '_')}.json")
+
+    sections = []
+    first = 0
+    if args.from_section is not None:
+        if not out.exists():
+            raise SystemExit(f"续写失败: {out} 不存在")
+        sections = json.loads(out.read_text(encoding="utf-8"))["sections"]
+        if len(sections) < args.from_section - 1:
+            raise SystemExit(f"续写失败: {out} 只有 {len(sections)} 节,无法从第 {args.from_section} 节继续")
+        sections = sections[: args.from_section - 1]
+        first = args.from_section - 1
+
     print(f"📝 规划 {n} 节结构(DeepSeek)...")
     titles = call_json(PLAN_PROMPT.format(topic=args.knowledge_point, audience=args.audience, n=n))
     if not isinstance(titles, list):
@@ -98,9 +112,7 @@ def main():
         titles = titles + [titles[-1]] * (n - len(titles))
     titles = titles[:n]
 
-    sections = []
-    out = args.output or Path(f"narration_script_{args.knowledge_point[:24].replace(' ', '_')}.json")
-    for start in range(0, n, BATCH):
+    for start in range(first, n, BATCH):
         i_from, i_to = start + 1, min(start + BATCH, n)
         chunk_titles = "\n".join(f"  第{i}节: {t}" for i, t in zip(range(i_from, i_to + 1), titles[start:start + BATCH]))
         prev_tail = sections[-1]["lines"][-1] if sections else "(这是开头,从引入开始)"
