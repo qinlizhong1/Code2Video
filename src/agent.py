@@ -42,6 +42,32 @@ class VideoFeedback:
     raw_response: Optional[str] = None
 
 
+def render_section_cmd(engine: str, code_file: str, scene_name: str) -> list:
+    if engine == "blender":
+        return ["blender", "-b", "-P", code_file]
+    return ["manim", "-ql", str(code_file), scene_name]
+
+
+def check_engine(engine: str):
+    if engine == "blender" and not shutil.which("blender"):
+        print("错误: 未找到 blender 命令。请先安装: brew install --cask blender")
+        raise SystemExit(2)
+
+
+def clear_stale_output(output_dir, section_id: str, scene_name: str) -> list:
+    """渲染前删除旧产物,防止失败渲染被旧 mp4 冒充(blender 脚本异常时退出码可能为 0)。"""
+    removed = []
+    candidates = [
+        Path(output_dir) / "media" / "videos" / section_id / "480p15" / f"{scene_name}.mp4",
+        Path(output_dir) / "media" / "videos" / "480p15" / f"{scene_name}.mp4",
+    ]
+    for p in candidates:
+        if p.exists():
+            p.unlink()
+            removed.append(p)
+    return removed
+
+
 @dataclass
 class RunConfig:
     use_feedback: bool = True
@@ -55,6 +81,7 @@ class RunConfig:
     max_regenerate_tries: int = 10
     max_feedback_gen_code_tries: int = 3
     max_mllm_fix_bugs_tries: int = 3
+    engine: str = "manim"
 
 
 class TeachingVideoAgent:
@@ -447,9 +474,11 @@ class TeachingVideoAgent:
             try:
                 scene_name = f"{section_id.title().replace('_', '')}Scene"
                 code_file = f"{section_id}.py"
-                cmd = ["manim", "-ql", str(code_file), scene_name]
+                engine = getattr(self.cfg, "engine", "manim")
+                clear_stale_output(self.output_dir, section_id, scene_name)
+                cmd = render_section_cmd(engine, code_file, scene_name)
 
-                result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.output_dir, timeout=180)
+                result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.output_dir, timeout=600)
 
                 if result.returncode == 0:
                     video_patterns = [
@@ -983,6 +1012,7 @@ def build_and_parse_args():
     parser.add_argument("--script_file", type=str, default=None, help="authoritative narration script JSON; drives outline & storyboard")
     parser.add_argument("--regen_section", type=str, default=None, help="regenerate a single section (e.g. section_5) from the case's frozen storyboard")
     parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section")
+    parser.add_argument("--engine", choices=["manim", "blender"], default="manim", help="rendering engine for section code + render loop")
 
     return parser.parse_args()
 
@@ -997,9 +1027,12 @@ if __name__ == "__main__":
         if not args.knowledge_point:
             args.knowledge_point = json.loads(script_path.read_text(encoding="utf-8"))["topic"]
         print(f"📜 Script-driven mode: {script_path}")
+        check_engine(args.engine)
 
     if args.regen_section:
         import sys as _sys
+
+        check_engine(args.engine)
 
         from gpt_request import request_claude_token
 
