@@ -1,0 +1,62 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repo is
+
+Fork of showlab/Code2Video(NUS,教学视频生成:讲稿 → Manim 动画代码 → 渲染 → TTS 配音 → 烧字幕),在 `feat/chinese-voice-subtitle` 分支上深度本地化:中文化、edge-tts 配音、SRT 烧录、讲稿驱动生成、30 分钟+分块、单节重生成、本地 Web GUI。设计与计划文档在 `docs/superpowers/`。
+
+## 环境(与常规项目不同,先读这段)
+
+- **必须用 `.venv`**(uv 管理的 Python 3.13),系统 python 是 3.14 装不上 pin 住的依赖(scipy/manimpango 无 cp314 wheel)
+- `.venv/bin/python` 是指向 uv 托管解释器的**符号链接**——求 venv bin 路径时不要 `Path.resolve()`(会跳到别处),用 `os.path.abspath`
+- 终端无代理变量但系统代理在 `127.0.0.1:7897`:git clone GitHub 前需 `export https_proxy=http://127.0.0.1:7897`;api.github.com 可直连
+- TeX 是 BasicTeX:standalone/preview 装在 `~/texmf`(tlmgr usermode),dvisvgm 来自 brew——都不要动 sudo
+- API key 在 `src/api_config.json`(claude 条目=DeepSeek,gemini 条目=智谱 glm-4v-flash);该文件已 `git update-index --skip-worktree` 防泄漏
+
+## 常用命令
+
+```bash
+# GUI(推荐入口)
+sh gui.sh                        # http://localhost:8777,自动开浏览器
+
+# GUI 测试(必须用 venv python)
+cd gui && ../.venv/bin/python -m pytest tests/ -v
+../.venv/bin/python -m pytest tests/test_jobs.py -v          # 单文件
+
+# 管线(CLI 路线,cwd=src,先 source ../.venv/bin/activate)
+python gen_script.py "主题" --minutes 30 -o x.json            # 讲稿初稿(--from N 续写)
+sh run_script.sh x.json PREFIX                                # 讲稿驱动生成视频
+python postprocess_voice.py "CASES/PREFIX_CLAUDE/0-案例" --tts-cache ../tts_cache   # 配音+字幕
+python agent.py --regen_section section_5 --case_dir "CASES/P/0-x" --no_feedback    # 单节重生成
+```
+
+## 架构
+
+**管线(src/,上游+本地改造)**:数据流 `讲稿(narration_script.json,唯一权威)→ storyboard(分镜冻结)→ 每节独立动画代码 → 渲染 → 合并 → 配音字幕`。
+- **双渲染引擎** `--engine manim|blender`(默认 manim):Blender 走 `src/blender_base.py` 骨架(8 个语义原语:arrow/sphere/cube/label/axes_2d/highlight_line/animate_*/finish,LLM 只组合原语不裸写 bpy),`blender -b -P` 无头 EEVEE 渲染;生成脚本内联骨架源码并输出到与 manim 相同的 media/videos 约定,postprocess 零感知。渲染前必删旧 mp4(blender 脚本异常时退出码可能是 0)
+- **Critic 双轮**:`feedback_rounds=2` 时轮 1=语义一致性(`_semantic_feedback`:讲稿行 × 该行时间窗抽帧,VLM 判 match,不匹配带讲稿原文进 optimize_with_feedback)、轮 2=排版;`request_vlm_images` 受 glm-4v-flash 5 图上限约束(semantic_frame_times 超 5 行自动采样)
+- `agent.py`:`TeachingVideoAgent`;`--API claude` 路由到 DeepSeek;`--script_file` 脚本模式(绕过所有缓存、自动清旧 section 代码);`_generate_script_storyboard` 每 4 节一次 LLM 调用绕开 8K 输出上限;`regen_section()` 单节重生成(读冻结 storyboard,删除该节代码+媒体后走 generate_section_code/render_section 自愈循环)
+- `gpt_request.py`:所有供应商走 OpenAI 兼容客户端(硬编码模型名已改 deepseek-chat);两处 max_tokens 钳制(DeepSeek 8192,glm-4v-flash 1024);VLM 视频输入改为抽帧多图(每请求 ≤5 图)
+- `gen_script.py`:两阶段(全局标题规划 → 每 4 节一批口播),批次重试 + 逐批落盘
+- `postprocess_voice.py`:edge-tts 逐行合成 → **静音裁剪后实测时长**拼时间轴(字幕语音同步 <0.1s)→ tpad 定格/apad 对齐 → SRT → ffmpeg 烧录;`--tts-cache` 与 GUI 共享行级缓存(键 `sha256(text+voice)[:16]`,两侧算法必须逐字节一致)
+- `prompts/base_class.py`:TeachingScene 基类强制 `font="PingFang SC"`(左侧讲义栏中文渲染)
+
+**GUI(gui/)**:FastAPI 后端以**子进程**调用上述脚本(禁止复制管线逻辑);`jobs.py` JobManager(互斥 pipeline/postprocess、`start_new_session`+killpg 取消、环形日志缓冲 2000、SSE、`gui_state.json` 重启恢复、子进程 env 前置 venv bin);`progress.py` 把日志行解析为事件(正则来自真实运行输出,改日志格式要同步改这里);`routers/` 四组端点;静态前端 Vue3+SortableJS **本地 vendor 无构建链**。路径护栏一律 `Path.is_relative_to(cases_root)`。
+
+## 关键坑(都已踩过)
+
+- 管线会**复用**旧 outline/storyboard/section 代码:改讲稿或改 prompt 后,换 `--folder_prefix` 才会全新生成(脚本模式自动绕过,可不换)
+- glm-4v-flash(免费)限制:单请求最多 5 张图、max_tokens ≤1024、不支持 video_url;账户无付费余额时 glm-4.5v/4.6 报 429
+- DeepSeek 上游 500 频发:openai 客户端重试 → gpt_request 重试 → 批次重试,三层都不要删
+- 文件名:SRT/成片文件名不能带半角冒号(ffmpeg subtitles 滤镜分隔符);`utils.topic_to_safe_name` 白名单含 CJK
+- macOS multiprocessing 是 **spawn**:子进程不执行 `__main__` 块,不能依赖其全局变量(上游 `api` NameError bug 即源于此,已修)
+- 测试 TestClient 会在客户端归一化 `../`——路径护栏的越界测试要直接调用护栏函数
+- 后处理直跑时若不激活 venv,PATH 里没有 manim:以 venv python 直启 agent.py 的入口已自动补 PATH,别用 resolve()
+- **Blender 5.x 三坑**(改 blender_base.py 前必读,注释里也有):`image_settings.media_type='VIDEO'` 必须先于 `file_format='FFMPEG'`;引擎标识 `BLENDER_EEVEE`(无 _NEXT);FONT 文本默认朝 +Z,正面相机必须 `rotation_euler.x=π/2`
+
+## Git 约定
+
+- 基线是浅克隆(`--depth 1`)上游 main;`feat/chinese-voice-subtitle` 含全部本地工作(未合并,用户保留现状);要补全历史先 `git fetch --unshallow`(走代理)
+- `.gitignore` 覆盖 `src/CASES/`(生成产物,500M+)、`.superpowers/`、`.claude/`、`src/tts_cache/`、`src/gui_state.json`
+- 三个上游 bug 已本地修复未回馈:run_agent_single.sh 引号拼参、spawn 模式 `api` 未定义、prompts/json_files/assets 需软链到 src/(README 结构与实际不符)
