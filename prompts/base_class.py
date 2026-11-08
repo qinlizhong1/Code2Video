@@ -1,5 +1,5 @@
 base_class = """
-class TeachingScene(Scene):
+class TeachingScene(MovingCameraScene):
     # 纯净模式(默认):不渲染标题与左侧讲义栏,动画网格居中全屏。
     # agent 在用户关闭纯净模式时会翻转本行布尔值(讲义栏+右置网格)。
     CLEAN_MODE = True
@@ -7,6 +7,7 @@ class TeachingScene(Scene):
     def setup_layout(self, title_text, lecture_lines):
         # BASE
         self.camera.background_color = "#000000"
+        self._frame_w0 = self.camera.frame.width
         # 标题/讲义对象始终构建(兼容生成代码引用),纯净模式下不加入场景
         self.title = Text(title_text, font="PingFang SC", font_size=28, color=WHITE).to_edge(UP)
         lecture_texts = [Text(line, font="PingFang SC", font_size=22, color=WHITE) for line in lecture_lines]
@@ -50,4 +51,15 @@ class TeachingScene(Scene):
         mobject.scale(scale_factor)
         mobject.move_to(center)
         return mobject
+
+    # Camera primitives(镜头跟随讲解焦点;target 接受 mobject/网格串如 'C3'/np.array)
+    def camera_focus(self, target, zoom=1.4, run_time=1.0):
+        if isinstance(target, str):
+            target = self.grid[target]
+        self.play(self.camera.frame.animate.move_to(target).set(width=self._frame_w0 / zoom),
+                  run_time=run_time)
+
+    def camera_reset(self, run_time=1.0):
+        self.play(self.camera.frame.animate.move_to(ORIGIN).set(width=self._frame_w0),
+                  run_time=run_time)
 """

@@ -50,6 +50,9 @@ lecture |  A1  A2  A3  A4  A5  A6
 - Point example: self.place_at_grid(obj, 'B2', scale_factor=0.8)
 - Area example: self.place_in_area(obj, 'A1', 'C3', scale_factor=0.7)
 - NEVER use .to_edge(), .move_to(), or manual positioning!
+- Camera (optional, follow the narration focus): self.camera_focus(target, zoom=1.4, run_time=1.0)
+  moves/zooms the camera onto a target (mobject or grid position like 'C3');
+  self.camera_reset(run_time=1.0) returns to the full view. Use sparingly, at most once per lecture line.
 
 4. TEACHING CONTENT:
 - Title: {section.title}
