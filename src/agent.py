@@ -19,6 +19,31 @@ from gpt_request import request_vlm_images
 
 BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
 REMOTION_DIR = Path(__file__).resolve().parent / "remotion"
+TTS_VOICE_DEFAULT = "zh-CN-XiaoxiaoNeural"
+TTS_CACHE_DIR = Path(__file__).resolve().parent / "tts_cache"
+
+
+def narration_line_seconds(lines: list, voice: str = TTS_VOICE_DEFAULT) -> list:
+    """TTS 预合成(共享缓存)测每行真实语音秒数,供 blender/remotion 帧预算。"""
+    from postprocess_voice import tts_line_cached, trim_silence
+    from pydub import AudioSegment
+
+    TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    pre = TTS_CACHE_DIR / "_pre"
+    pre.mkdir(exist_ok=True)
+    secs = []
+    for i, text in enumerate(lines):
+        mp3 = pre / f"pre_{i}_{abs(hash((text, voice))) % 99991}.mp3"
+        tts_line_cached(text, mp3, voice, cache_dir=TTS_CACHE_DIR)
+        seg = trim_silence(AudioSegment.from_file(str(mp3)))
+        secs.append(len(seg) / 1000.0)
+    return secs
+
+
+def frame_budget(lines_secs: list, fps: int = 15, gap_s: float = 0.35, tail_s: float = 0.6):
+    """口播时长 → 每行帧数与总帧数(替代固定 150 帧,消除定格尾巴与语义采样失真)。"""
+    frames = [max(1, round((s + gap_s) * fps)) for s in lines_secs]
+    return frames, sum(frames) + round(tail_s * fps)
 
 
 def section_code_file(engine: str, output_dir, section_id: str) -> Path:
@@ -511,17 +536,25 @@ class TeachingVideoAgent:
                 )
 
         else:
+            scene_name = f"{section.id.title().replace('_', '')}Scene"
+            line_frames, frame_end = None, 150
+            if engine in ("blender", "remotion"):
+                try:
+                    secs = narration_line_seconds(self._section_narration_lines(section))
+                    line_frames, frame_end = frame_budget(secs)
+                except Exception as e:
+                    print(f"⚠️ TTS 预合成失败({e}),回退固定 150 帧")
             if engine == "blender":
-                scene_name = f"{section.id.title().replace('_', '')}Scene"
                 out_rel = f"media/videos/{section.id}/480p15/{scene_name}.mp4"
                 code_gen_prompt = get_prompt3_code_blender(
                     regenerate_note=regenerate_note, section=section,
                     base_src=BLENDER_BASE_SRC, out_path=out_rel,
+                    line_frames=line_frames, frame_end=frame_end,
                 )
             elif engine == "remotion":
-                scene_name = f"{section.id.title().replace('_', '')}Scene"
                 code_gen_prompt = get_prompt3_code_remotion(
                     regenerate_note=regenerate_note, section=section, scene_id=scene_name,
+                    line_frames=line_frames, frame_end=frame_end,
                 )
             else:
                 code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class)

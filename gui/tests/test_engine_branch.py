@@ -92,3 +92,21 @@ def test_stage_remotion_entry_copies_code(tmp_path):
         assert entry.read_text(encoding="utf-8") == "// code"
     finally:
         agent.REMOTION_DIR = monkeypatch_dir
+
+
+def test_narration_line_seconds(monkeypatch, tmp_path):
+    """每行经 TTS 预合成(共享缓存)测真实语音秒数,供帧预算。"""
+    import agent as A
+    from pydub import AudioSegment
+
+    silence = AudioSegment.silent(duration=2400, frame_rate=24000)
+
+    def fake_tts_cached(text, out_path, voice, cache_dir=None):
+        silence.export(out_path, format="mp3")
+
+    import postprocess_voice as pp
+    monkeypatch.setattr(pp, "tts_line_cached", fake_tts_cached)
+    secs = A.narration_line_seconds(["行一", "行二"])
+    assert len(secs) == 2
+    # 2.4s 静音,trim(阈值内视为语音)±0.5s
+    assert all(abs(s - 2.4) < 0.5 for s in secs)

@@ -11,9 +11,11 @@ import { Composition, registerRoot } from "remotion";
 import { Teach, useTeach, Arrow, Axes2d, Square, Circle, Label } from "./skeleton";
 
 const LINES = ["向量 A 沿 x 轴", "向量 B 竖直向上", "A+B 合成"];
+// 逐行帧预算(口播时长换算)——生产管线路径
+const LINE_FRAMES = [14, 10, 11];
 
 const TestR1 = () => {
-  const t = useTeach(LINES.length);
+  const t = useTeach(LINE_FRAMES);
   const [a0, a1] = t.win(0);
   const growA = t.lerp(t.frame, [a0, a1 - 2], [0, 1]);
   const [b0, b1] = t.win(1);
@@ -22,7 +24,7 @@ const TestR1 = () => {
   const growC = t.lerp(t.frame, [c0, c1 - 2], [0, 1]);
   const [gx, gy] = t.grid(0, 0);
   return (
-    <Teach title="骨架冒烟" lines={LINES}>
+    <Teach title="骨架冒烟" lines={LINES} lineSpec={LINE_FRAMES}>
       <Axes2d />
       <Arrow x1={gx} y1={gy} x2={gx + 150 * growA} y2={gy} color="#4a90e2" />
       <Arrow x1={gx + 150} y1={gy} x2={gx + 150} y2={gy - 120 * growB} color="#e2954a" />
@@ -35,7 +37,7 @@ const TestR1 = () => {
 };
 
 registerRoot(() => (
-  <Composition id="TestR1" component={TestR1} width={854} height={480} fps={15} durationInFrames={30} />
+  <Composition id="TestR1" component={TestR1} width={854} height={480} fps={15} durationInFrames={37} />
 ));
 """
 
@@ -56,6 +58,6 @@ def test_skeleton_renders(tmp_path):
             ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)],
             capture_output=True, text=True,
         ).stdout.strip()
-        assert abs(float(dur) - 2.0) < 0.3  # 30 帧 @15fps
+        assert abs(float(dur) - 37 / 15) < 0.3  # 37 帧 @15fps(逐行预算)
     finally:
         entry.unlink(missing_ok=True)
