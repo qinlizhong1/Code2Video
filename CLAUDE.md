@@ -35,7 +35,8 @@ python agent.py --regen_section section_5 --case_dir "CASES/P/0-x" --no_feedback
 
 **管线(src/,上游+本地改造)**:数据流 `讲稿(narration_script.json,唯一权威)→ storyboard(分镜冻结)→ 每节独立动画代码 → 渲染 → 合并 → 配音字幕`。
 - **三渲染引擎** `--engine manim|blender|remotion`(默认 manim):Blender 走 `src/blender_base.py` 骨架(8 语义原语,生成脚本内联骨架,`blender -b -P` 无头 EEVEE);Remotion 走 `src/remotion/` npm 工程(骨架 `src/skeleton.tsx` 被** import 而非内联**,生成 entry 含 registerRoot,`node node_modules/.bin/remotion render` 逐帧确定性渲染,cwd=src/remotion,输出直写 case 绝对路径;基准 token -30%/墙钟最快)。**引擎无关性坑**(接入新引擎必查):`replace_base_class` 仅 manim 可执行;`scope_refine.py` 修复器 persona/validate 按 engine 分支(remotion 跳过 python ast/dry-run);debug 循环 `code_file` 是 Path(用 `.stem`,别 `.replace`)。渲染前必删旧 mp4。三引擎基准见 docs/superpowers/engine-benchmark-2026-11-08.md
-- **Critic 双轮**:`feedback_rounds=2` 时轮 1=语义一致性(`_semantic_feedback`:讲稿行 × 该行时间窗抽帧,VLM 判 match,不匹配带讲稿原文进 optimize_with_feedback)、轮 2=排版;`request_vlm_images` 受 glm-4v-flash 5 图上限约束(semantic_frame_times 超 5 行自动采样)
+- **Critic 双轮**:`feedback_rounds=2` 时轮 1=语义一致性(`_semantic_feedback`:讲稿行 × 该行时间窗抽帧,VLM **结构化比对**(先列画面元素清单 visual 再 match/missing),不匹配的重写建议携带讲稿行+动画描述原文)、轮 2=排版;`request_vlm_images` 受 glm-4v-flash 5 图上限(超 5 行采样对齐);结构化输出偶发 1024 截断→解析失败即保守跳过
+- **人工审核闸门**:作品库分节「🔍 逐行审核」= 每行讲稿 × 该行中点帧(`GET /api/cases/review`,帧落盘 case/review/),人看后一键「重生成」;讲稿生成的 BATCH_PROMPT 强制每行=可画出视觉事件(主体+动作)
 - `agent.py`:`TeachingVideoAgent`;`--API claude` 路由到 DeepSeek;`--script_file` 脚本模式(绕过所有缓存、自动清旧 section 代码);`_generate_script_storyboard` 每 4 节一次 LLM 调用绕开 8K 输出上限;`regen_section()` 单节重生成(读冻结 storyboard,删除该节代码+媒体后走 generate_section_code/render_section 自愈循环)
 - `gpt_request.py`:所有供应商走 OpenAI 兼容客户端(硬编码模型名已改 deepseek-chat);两处 max_tokens 钳制(DeepSeek 8192,glm-4v-flash 1024);VLM 视频输入改为抽帧多图(每请求 ≤5 图)
 - `gen_script.py`:两阶段(全局标题规划 → 每 4 节一批口播),批次重试 + 逐批落盘
