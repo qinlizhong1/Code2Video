@@ -97,6 +97,89 @@ def get_media(rel_path: str, request: Request):
     return FileResponse(_resolve_media(request, rel_path))
 
 
+_SRT_TS = __import__("re").compile(
+    r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})")
+
+
+def _parse_srt(path: Path) -> list:
+    entries = []
+    block = []
+    for line in [l.rstrip("\n") for l in path.read_text(encoding="utf-8").splitlines()] + [""]:
+        if line.strip():
+            block.append(line)
+            continue
+        if len(block) >= 3:
+            m = _SRT_TS.search(block[1])
+            if m:
+                h1, m1, s1, ms1, h2, m2, s2, ms2 = map(int, m.groups())
+                start = h1 * 3600 + m1 * 60 + s1 + ms1 / 1000
+                end = h2 * 3600 + m2 * 60 + s2 + ms2 / 1000
+                entries.append({"i": len(entries) + 1, "start": start, "end": end,
+                                "text": " ".join(block[2:])})
+        block = []
+    return entries
+
+
+@router.get("/cases/timeline")
+def get_timeline(request: Request, path: str):
+    import waveform
+    from timeline import load_overrides
+
+    case = _resolve_case(request, path)
+    tl_path = case / "timeline.json"
+    timeline = {}
+    if tl_path.exists():
+        try:
+            timeline = json.loads(tl_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            timeline = {}
+
+    srt_entries = []
+    for srt in sorted(case.glob("*.zh.srt")):
+        srt_entries = _parse_srt(srt)
+        break
+
+    peaks = []
+    media = None
+    finals = sorted(case.glob("*_voiced_subbed.mp4"))
+    if finals:
+        media = finals[0]
+    else:
+        for sec in (timeline.get("scenes") or []):
+            v = sec.get("video")
+            if v and Path(v).exists():
+                media = Path(v)
+                break
+    if media:
+        try:
+            peaks = waveform.peaks(media, case / "waveform.json")
+        except Exception:
+            peaks = []
+
+    return {"timeline": timeline, "overrides": load_overrides(case),
+            "srt": srt_entries, "peaks": peaks,
+            "final_video": str(media) if media else None}
+
+
+@router.post("/cases/timeline-override")
+def post_timeline_override(request: Request, body: dict):
+    from timeline import save_override
+
+    case = _resolve_case(request, body["case_dir"])
+    section_id = body.get("section_id")
+    line_frames = body.get("line_frames") or []
+    sb = json.loads((case / "storyboard.json").read_text(encoding="utf-8"))
+    n_lines = next((len(s.get("lecture_lines", [])) for s in sb["sections"]
+                    if s.get("id") == section_id), None)
+    if n_lines is None:
+        raise HTTPException(status_code=404, detail=f"storyboard 无 {section_id}")
+    if len(line_frames) != n_lines:
+        raise HTTPException(status_code=400, detail=f"行数不符:帧表 {len(line_frames)} vs 讲稿 {n_lines}")
+    save_override(case, section_id, [int(f) for f in line_frames], n_lines,
+                  note=str(body.get("note") or "GUI 时间轴"))
+    return {"ok": True}
+
+
 @router.post("/cases/reveal")
 def reveal(request: Request, body: dict):
     p = Path(body["path"]).resolve()

@@ -63,6 +63,26 @@ def start_postprocess(request: Request, body: dict):
     return {"job_id": job_id}
 
 
+@router.post("/retime")
+def start_retime(request: Request, body: dict):
+    case = _resolve_case(request, body["case_dir"])
+    frames = ",".join(str(int(f)) for f in body["line_frames"])
+    cmd = [
+        request.app.state.venv_py, "agent.py",
+        "--retime_section", body["section_id"],
+        "--line_frames", frames,
+        "--case_dir", case,
+        "--engine", body.get("engine") or "manim",
+    ]
+    if body.get("lecture_panel"):
+        cmd += ["--lecture_panel"]
+    try:
+        job_id = _jobs(request).start("retime", cmd, mutex="pipeline")
+    except MutexHeldError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"job_id": job_id}
+
+
 @router.post("/regen")
 def start_regen(request: Request, body: dict):
     case = _resolve_case(request, body["case_dir"])
