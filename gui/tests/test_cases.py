@@ -47,3 +47,19 @@ def test_list_cases_alignment_score(tmp_path):
     items = cases_mod.list_cases(tmp_path)
     assert items[0]["alignment_score"] == 0.75   # 行数加权:6/8
     assert items[0]["alignment_rewrites"] == 1
+
+
+def test_engine_detection(tmp_path):
+    # manim
+    c1 = _make_case(tmp_path / "PM_CLAUDE" / "0-a")
+    (c1 / "section_1.py").write_text("from manim import *\nclass S(Scene): pass", encoding="utf-8")
+    # blender(骨架含 bpy)
+    c2 = _make_case(tmp_path / "PB_CLAUDE" / "0-b")
+    (c2 / "section_1.py").write_text("import bpy\nctx = setup_teaching_scene('t', [])", encoding="utf-8")
+    # remotion
+    c3 = _make_case(tmp_path / "PR_CLAUDE" / "0-c")
+    (c3 / "section_1.tsx").write_text('import { Teach } from "./skeleton";', encoding="utf-8")
+    items = {i["dir_name"]: i for i in cases_mod.list_cases(tmp_path)}
+    assert items["0-a"]["engine"] == "manim"
+    assert items["0-b"]["engine"] == "blender"
+    assert items["0-c"]["engine"] == "remotion"

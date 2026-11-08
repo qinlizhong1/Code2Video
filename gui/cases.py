@@ -67,6 +67,7 @@ def list_cases(cases_root: Path) -> list:
                 item["final_video"] = str(final)
                 item["duration"] = _ffprobe_duration(final)
             item["alignment_score"], item["alignment_rewrites"] = _alignment_summary(case)
+            item["engine"] = _detect_engine(case)
             items.append(item)
     items.sort(key=lambda x: x["mtime"], reverse=True)
     return items
@@ -123,6 +124,25 @@ def extract_review_frames(case: Path, section_id: str) -> list:
     return rows
 
 
+def _detect_engine(case: Path) -> str | None:
+    """从产物反推渲染引擎:.tsx=remotion;.py 含 bpy=blender,含 manim=manim。"""
+    code = sorted(case.glob("section_*"))
+    if any(p.suffix == ".tsx" for p in code):
+        return "remotion"
+    py = next((p for p in code if p.suffix == ".py"), None)
+    if not py:
+        return None
+    try:
+        src = py.read_text(encoding="utf-8")
+    except Exception:
+        return None
+    if "bpy" in src or "blender_base" in src:
+        return "blender"
+    if "manim" in src:
+        return "manim"
+    return None
+
+
 def _alignment_summary(case: Path):
     p = case / "alignment.json"
     if not p.exists():
@@ -162,6 +182,7 @@ def case_detail(case: Path) -> dict:
         "path": str(case),
         "topic": json.loads((case / "outline.json").read_text(encoding="utf-8")).get("topic", case.name)
         if (case / "outline.json").exists() else case.name,
+        "engine": _detect_engine(case),
         "sections": sections,
         "srt": str(srts[0]) if srts else None,
         "final_video": str(final) if final else None,

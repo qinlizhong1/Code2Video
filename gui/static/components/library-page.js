@@ -9,6 +9,7 @@ const LibraryPage = {
       <h3>{{ c.topic }}</h3>
       <div class="muted">{{ c.prefix }} · {{ c.sections }} 节 · {{ fmtDur(c.duration) }}</div>
       <div style="margin-top:8px">
+        <span v-if="c.engine" class="tag" :style="engineStyle(c.engine)">{{ engineName(c.engine) }}</span>
         <span v-if="c.final_video" class="tag" style="background:#d7f0e0;color:#256b43">已有成片</span>
         <span v-else class="tag">未配音</span>
         <span v-if="c.alignment_score !== null && c.alignment_score !== undefined"
@@ -92,6 +93,13 @@ const LibraryPage = {
       reviewSec.value = s.id;
     }
 
+    function engineOf(detail) {
+      return detail.sections_engine || detail.engine || null;
+    }
+    function engineName(e) { return { manim: "Manim·2D数学", blender: "Blender·3D", remotion: "Remotion·图文" }[e] || e; }
+    function engineStyle(e) {
+      return { manim: "background:#dce8fd;color:#2a5db0", blender: "background:#fde3cd;color:#9a5b12", remotion: "background:#d9f2e3;color:#1f7a4d" }[e] || "";
+    }
     function scoreStyle(s) {
       if (s >= 0.95) return "background:#d7f0e0;color:#256b43";
       if (s >= 0.85) return "background:#fdf3d0;color:#8a6d1a";
