@@ -1,11 +1,26 @@
 import os
 
 
-def get_prompt3_code(regenerate_note, section, base_class, clean_mode=True):
+def get_prompt3_code(regenerate_note, section, base_class, clean_mode=True,
+                     line_frames=None, frame_end=150):
     clean_rule = """8. PURE MODE (纯净模式): the title and lecture lines are NOT rendered on screen
    (the base class handles this - do NOT call self.add() on self.title or self.lecture).
    The 6x6 grid (A1-F6) is centered on the full canvas; place animations using the grid as usual.
 """ if clean_mode else ""
+    if line_frames:
+        acc = 0
+        rows = []
+        for i, f in enumerate(line_frames):
+            rows.append(f"第 {i + 1} 行:{acc / 15:.1f}-{(acc + f) / 15:.1f}s(帧 {acc}-{acc + f})")
+            acc += f
+        budget = "\n".join(rows)
+        timing_rule = f"""- Timing Budget(时间预算,由该节配音真实时长换算,必须遵守):
+{budget}
+  Each lecture line's animations MUST stay inside its own time window (use run_time and
+  self.wait to fill); the scene's total length is {frame_end / 15:.1f} seconds ({frame_end} frames).
+""" if line_frames else ""
+    else:
+        timing_rule = ""
     return f"""
 You are an expert Manim animator using Manim Community Edition v0.19.0. 
 Please generate a high-quality Manim class based on the following teaching script.
@@ -15,6 +30,7 @@ Please generate a high-quality Manim class based on the following teaching scrip
 - Use the provided TeachingScene base class without modification.
 - Each lecture line must have a matching color with its corresponding animation elements.
 - Apply ONLY color changes to lecture lines - no scaling, translation, or Transform animations.
+{timing_rule}
 
 2. Visual Anchor System (MANDATORY):
 - Use 6x6 grid system (A1-F6) for precise positioning.

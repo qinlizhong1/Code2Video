@@ -255,6 +255,7 @@ class TeachingVideoAgent:
         self.outline = None
         self.narration_script = None
         self.enhanced_storyboard = None
+        self.section_timelines = {}
         self.sections = []
         self.section_codes = {}
         self.section_videos = {}
@@ -558,13 +559,7 @@ class TeachingVideoAgent:
 
         else:
             scene_name = f"{section.id.title().replace('_', '')}Scene"
-            line_frames, frame_end = None, 150
-            if engine in ("blender", "remotion"):
-                try:
-                    secs = narration_line_seconds(self._section_narration_lines(section))
-                    line_frames, frame_end = frame_budget(secs)
-                except Exception as e:
-                    print(f"⚠️ TTS 预合成失败({e}),回退固定 150 帧")
+            line_frames, frame_end = self.section_timing(section)
             if engine == "blender":
                 out_rel = f"media/videos/{section.id}/480p15/{scene_name}.mp4"
                 code_gen_prompt = get_prompt3_code_blender(
@@ -581,7 +576,12 @@ class TeachingVideoAgent:
                 code_gen_prompt = get_prompt3_code(
                     regenerate_note=regenerate_note, section=section,
                     base_class=manim_base_source(clean), clean_mode=clean,
+                    line_frames=line_frames, frame_end=frame_end,
                 )
+            self.section_timelines[section.id] = {
+                "lines": self._section_narration_lines(section) or list(section.lecture_lines),
+                "line_frames": line_frames, "frame_end": frame_end, "fps": 15,
+            }
 
         response = self._request_api_and_track_tokens(code_gen_prompt, max_tokens=self.max_code_token_length)
         if response is None:
@@ -782,6 +782,18 @@ class TeachingVideoAgent:
                 if s.get("id") == section.id and s.get("lines"):
                     return s["lines"]
         return section.lecture_lines
+
+    def section_timing(self, section: Section) -> tuple[list | None, int]:
+        """TTS 预合成换算逐行帧预算(三引擎统一);行数错位/失败回退 (None, 150)。"""
+        try:
+            lines = self._section_narration_lines(section)
+            if len(lines) != len(section.lecture_lines):
+                print(f"⚠️ {section.id} 讲稿行数({len(lines)})与 storyboard({len(section.lecture_lines)})不一致,回退固定 150 帧")
+                return None, 150
+            return frame_budget(narration_line_seconds(lines))
+        except Exception as e:
+            print(f"⚠️ TTS 预合成失败({e}),回退固定 150 帧")
+            return None, 150
 
     def _write_alignment(self, section_id: str, checked: int, matched: int, rows: list):
         """对齐分落盘(每节最终态;rewrites 由反馈循环补写)。"""
