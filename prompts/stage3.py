@@ -18,6 +18,9 @@ def get_prompt3_code(regenerate_note, section, base_class, clean_mode=True,
 {budget}
   Each lecture line's animations MUST stay inside its own time window (use run_time and
   self.wait to fill); the scene's total length is {frame_end / 15:.1f} seconds ({frame_end} frames).
+  Track cumulative time in comments; after the LAST line's animations, end with a final
+  self.wait(<remaining seconds>) so the scene duration EQUALS the total exactly — never end early.
+  The FIRST line's animation must start at 0.0s (no leading wait).
 """ if line_frames else ""
     else:
         timing_rule = ""
