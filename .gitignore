@@ -66,3 +66,4 @@ src/tts_cache/
 src/gui_state.json
 src/remotion/node_modules/
 src/remotion/out/
+src/scripts/
