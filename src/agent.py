@@ -23,6 +23,20 @@ TTS_VOICE_DEFAULT = "zh-CN-XiaoxiaoNeural"
 TTS_CACHE_DIR = Path(__file__).resolve().parent / "tts_cache"
 
 
+def blender_base_source(clean: bool) -> str:
+    """按纯净模式烤制 Blender 骨架源码(嵌入 prompt,LLM 逐字粘贴)。"""
+    if not clean:
+        return BLENDER_BASE_SRC.replace("PANEL_ON = False", "PANEL_ON = True", 1)
+    return BLENDER_BASE_SRC
+
+
+def manim_base_source(clean: bool) -> str:
+    """按纯净模式烤制 Manim base_class(嵌入 prompt 并注入生成代码)。"""
+    if not clean:
+        return base_class.replace("CLEAN_MODE = True", "CLEAN_MODE = False", 1)
+    return base_class
+
+
 def narration_line_seconds(lines: list, voice: str = TTS_VOICE_DEFAULT) -> list:
     """TTS 预合成(共享缓存)测每行真实语音秒数,供 blender/remotion 帧预算。"""
     from postprocess_voice import tts_line_cached, trim_silence
@@ -128,12 +142,14 @@ class VideoFeedback:
     raw_response: Optional[str] = None
 
 
-def render_section_cmd(engine: str, code_file: str, scene_name: str, output_dir=None, entry=None):
+def render_section_cmd(engine: str, code_file: str, scene_name: str, output_dir=None, entry=None,
+                       clean: bool = True):
     """Returns (cmd, cwd): manim/blender run in the case dir; remotion runs in its npm project."""
     if engine == "remotion":
         out_abs = Path(output_dir) / "media" / "videos" / Path(code_file).stem / "480p15" / f"{scene_name}.mp4"
         cmd = ["node", "node_modules/.bin/remotion", "render", str(entry), scene_name,
-               str(out_abs), "--codec=h264", "--log=error"]
+               str(out_abs), "--codec=h264", "--log=error",
+               "--props", json.dumps({"clean": bool(clean)})]
         return cmd, REMOTION_DIR
     if engine == "blender":
         return ["blender", "-b", "-P", code_file], output_dir
@@ -182,6 +198,7 @@ class RunConfig:
     max_mllm_fix_bugs_tries: int = 3
     engine: str = "manim"
     max_semantic_rewrites: int = 2
+    clean_mode: bool = True
 
 
 class TeachingVideoAgent:
@@ -208,6 +225,7 @@ class TeachingVideoAgent:
         self.max_feedback_gen_code_tries = cfg.max_feedback_gen_code_tries
         self.max_mllm_fix_bugs_tries = cfg.max_mllm_fix_bugs_tries
         self.max_semantic_rewrites = getattr(cfg, "max_semantic_rewrites", 2)
+        self.clean_mode = getattr(cfg, "clean_mode", True)
 
         """2. Path for output"""
         self.folder = folder
@@ -507,6 +525,7 @@ class TeachingVideoAgent:
     def generate_section_code(self, section: Section, attempt: int = 1, feedback_improvements=None) -> str:
         """Generate animation code for a single section (engine-aware)."""
         engine = getattr(self.cfg, "engine", "manim")
+        clean = getattr(self.cfg, "clean_mode", True)
         code_file = section_code_file(engine, self.output_dir, section.id)
 
         if attempt == 1 and code_file.exists() and not feedback_improvements:
@@ -550,16 +569,19 @@ class TeachingVideoAgent:
                 out_rel = f"media/videos/{section.id}/480p15/{scene_name}.mp4"
                 code_gen_prompt = get_prompt3_code_blender(
                     regenerate_note=regenerate_note, section=section,
-                    base_src=BLENDER_BASE_SRC, out_path=out_rel,
-                    line_frames=line_frames, frame_end=frame_end,
+                    base_src=blender_base_source(clean), out_path=out_rel,
+                    line_frames=line_frames, frame_end=frame_end, clean_mode=clean,
                 )
             elif engine == "remotion":
                 code_gen_prompt = get_prompt3_code_remotion(
                     regenerate_note=regenerate_note, section=section, scene_id=scene_name,
-                    line_frames=line_frames, frame_end=frame_end,
+                    line_frames=line_frames, frame_end=frame_end, clean_mode=clean,
                 )
             else:
-                code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class)
+                code_gen_prompt = get_prompt3_code(
+                    regenerate_note=regenerate_note, section=section,
+                    base_class=manim_base_source(clean), clean_mode=clean,
+                )
 
         response = self._request_api_and_track_tokens(code_gen_prompt, max_tokens=self.max_code_token_length)
         if response is None:
@@ -582,7 +604,7 @@ class TeachingVideoAgent:
 
         # Replace base class(仅 manim:blender 内联骨架,remotion import 骨架)
         if engine == "manim":
-            code = replace_base_class(code, base_class)
+            code = replace_base_class(code, manim_base_source(clean))
 
         with open(code_file, "w", encoding="utf-8") as f:
             f.write(code)
@@ -605,7 +627,8 @@ class TeachingVideoAgent:
                 clear_stale_output(self.output_dir, section_id, scene_name)
                 entry = stage_remotion_entry(self.output_dir, section_id) if engine == "remotion" else None
                 cmd, render_cwd = render_section_cmd(engine, code_file.name, scene_name,
-                                                     output_dir=self.output_dir, entry=entry)
+                                                     output_dir=self.output_dir, entry=entry,
+                                                     clean=getattr(self.cfg, "clean_mode", True))
 
                 result = subprocess.run(cmd, capture_output=True, text=True, cwd=render_cwd, timeout=600)
 
@@ -1262,6 +1285,7 @@ def build_and_parse_args():
     parser.add_argument("--regen_section", type=str, default=None, help="regenerate a single section (e.g. section_5) from the case's frozen storyboard")
     parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section")
     parser.add_argument("--engine", choices=["manim", "blender", "remotion"], default="manim", help="rendering engine for section code + render loop")
+    parser.add_argument("--lecture_panel", action="store_true", help="显示左侧讲义栏(默认纯净模式:无讲义栏,动画居中全屏)")
     parser.add_argument("--max_semantic_rewrites", type=int, default=2, help="语义不符时的最大重写次数(重写后复检)")
 
     return parser.parse_args()
@@ -1294,7 +1318,8 @@ if __name__ == "__main__":
         case_dir = Path(args.case_dir).resolve() if args.case_dir else None
         if not case_dir or not case_dir.exists():
             raise SystemExit(f"case dir not found: {args.case_dir}")
-        cfg = RunConfig(api=request_claude_token, use_feedback=args.use_feedback, use_assets=False, engine=args.engine)
+        cfg = RunConfig(api=request_claude_token, use_feedback=args.use_feedback, use_assets=False,
+                        engine=args.engine, clean_mode=not args.lecture_panel)
         inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
         stray_dir = inst.output_dir
         inst.output_dir = case_dir
@@ -1346,6 +1371,7 @@ if __name__ == "__main__":
         script_file=str(args.script_file) if args.script_file else "",
         engine=args.engine,
         max_semantic_rewrites=args.max_semantic_rewrites,
+        clean_mode=not args.lecture_panel,
     )
 
     run_Code2Video(

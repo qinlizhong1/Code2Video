@@ -1,7 +1,11 @@
 import os
 
 
-def get_prompt3_code(regenerate_note, section, base_class):
+def get_prompt3_code(regenerate_note, section, base_class, clean_mode=True):
+    clean_rule = """8. PURE MODE (纯净模式): the title and lecture lines are NOT rendered on screen
+   (the base class handles this - do NOT call self.add() on self.title or self.lecture).
+   The 6x6 grid (A1-F6) is centered on the full canvas; place animations using the grid as usual.
+""" if clean_mode else ""
     return f"""
 You are an expert Manim animator using Manim Community Edition v0.19.0. 
 Please generate a high-quality Manim class based on the following teaching script.
@@ -66,7 +70,7 @@ class {section.id.title().replace('_', '')}Scene(TeachingScene):
 - Consistency: Do not apply any animation to the lecture lines except for color changes; The lecture lines and title's size and position must remain unchanged.
 - Assets: If provided, MUST use the elements in the Animation Description formatted as [Asset: XXX/XXX.png] (abstract path).
 - Simplicity: Avoid 3D functions, complex panels, or external dependencies except for filenames in Animation Description.
-"""
+{clean_rule}"""
 
 
 def get_regenerate_note(attempt, MAX_REGENERATE_TRIES):

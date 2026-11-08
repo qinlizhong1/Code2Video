@@ -19,7 +19,10 @@ const t = useTeach(LINES.length)
 
 
 def get_prompt3_code_remotion(regenerate_note, section, scene_id: str,
-                               line_frames: list = None, frame_end: int = 150) -> str:
+                               line_frames: list = None, frame_end: int = 150,
+                               clean_mode: bool = True) -> str:
+    clean_rule = """6. 纯净模式:Teach 不渲染左侧讲义栏,动画网格已自动居中全屏(t.grid 原点约 (320, 330));一律用 t.grid(col,row) 相对坐标,不要硬编码绝对坐标。
+""" if clean_mode else ""
     if line_frames:
         budget = f"const LINE_FRAMES = {line_frames};  // 逐行帧数(由配音真实时长换算,必须照抄,勿改)"
         teach_usage = "useTeach(LINE_FRAMES)  // 逐行预算模式,t.win(i) 即该行真实语音窗口"
@@ -44,7 +47,7 @@ Generate ONE self-contained entry file for a teaching section.
 3. 每条讲稿行对应一段动画,全部动画值用 `t.lerp(t.frame, t.win(i), ...)` 计算(纯函数,禁止 useState/useEffect/setTimeout)。
 4. 动画必须可视化对应讲稿行语义(向量→Arrow、对象→Square/Circle、文字说明→Label),并与该行时间窗对齐。
 5. 只输出一个 ```tsx 代码块,不要解释。
-
+{clean_rule}
 ## 结构示例
 ```tsx
 import React from "react";

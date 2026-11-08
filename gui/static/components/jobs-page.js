@@ -19,6 +19,7 @@ const JobsPage = {
       <span>输出前缀:</span>
       <input v-model="form.prefix" placeholder="如 V1">
       <label class="row" style="gap:4px"><input type="checkbox" v-model="form.feedback"> Critic 反馈(更慢,排版更优)</label>
+      <label class="row" style="gap:4px" title="纯净模式:画面不显示左侧讲义文字,动画居中全屏"><input type="checkbox" v-model="form.clean"> 纯净模式(无讲义栏)</label>
       <button class="primary" :disabled="!form.script_name || starting" @click="startPipeline">{{ starting ? '启动中…' : '▶ 开始生成' }}</button>
       <span class="muted" v-if="mutexMsg" style="color:#c0392b">{{ mutexMsg }}</span>
     </div>
@@ -69,7 +70,7 @@ const JobsPage = {
   setup() {
     const scripts = ref([]);
     const jobs = ref([]);
-    const form = Vue.reactive({ script_name: "", prefix: "GUI" + Date.now().toString(36).slice(-4).toUpperCase(), feedback: true, engine: "manim" });
+    const form = Vue.reactive({ script_name: "", prefix: "GUI" + Date.now().toString(36).slice(-4).toUpperCase(), feedback: true, engine: "manim", clean: true });
     const starting = ref(false);
     const mutexMsg = ref("");
     const active = ref(null);
@@ -145,7 +146,7 @@ const JobsPage = {
       starting.value = true; mutexMsg.value = "";
       const r = await fetch("/api/jobs/pipeline", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, lecture_panel: !form.clean }),
       });
       starting.value = false;
       if (r.status === 409) { mutexMsg.value = "已有生成任务在运行"; return; }

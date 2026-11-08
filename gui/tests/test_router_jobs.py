@@ -143,6 +143,22 @@ def test_pipeline_cmd_engine_flag(client):
     assert "--engine" not in cmd2
 
 
+def test_pipeline_cmd_lecture_panel_flag(client):
+    client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "P", "feedback": False, "lecture_panel": True})
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    assert "--lecture_panel" in cmd
+    # 缺省纯净模式:不传该旗标
+    client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "P2", "feedback": False})
+    cmd2 = client.app.state.fake.calls[1]["cmd"]
+    assert "--lecture_panel" not in cmd2
+
+
+def test_regen_cmd_lecture_panel_flag(client):
+    client.post("/api/jobs/regen", json={"case_dir": "P1_CLAUDE/0-主题", "section_id": "section_1", "lecture_panel": True})
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    assert "--lecture_panel" in cmd
+
+
 def test_review_frames_endpoint(client, tmp_path):
     # 造真小视频(2s)替换假 mp4
     video = tmp_path / "CASES" / "P1_CLAUDE" / "0-主题" / "media" / "videos" / "section_1" / "480p15" / "Section1Scene.mp4"

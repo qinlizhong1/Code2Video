@@ -42,6 +42,8 @@ def start_pipeline(request: Request, body: dict):
     ]
     if engine != "manim":
         cmd += ["--engine", engine]
+    if body.get("lecture_panel"):
+        cmd += ["--lecture_panel"]
     try:
         job_id = _jobs(request).start("pipeline", cmd, mutex="pipeline")
     except MutexHeldError as e:
@@ -70,6 +72,8 @@ def start_regen(request: Request, body: dict):
         "--case_dir", case,
         "--no_feedback",
     ]
+    if body.get("lecture_panel"):
+        cmd += ["--lecture_panel"]
     try:
         job_id = _jobs(request).start("regen", cmd, mutex="pipeline")
     except MutexHeldError as e:

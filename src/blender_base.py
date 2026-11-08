@@ -16,9 +16,20 @@ FPS = 15
 RES_X, RES_Y = 854, 480
 OUT_DEFAULT = "/tmp/blender_section.mp4"
 
-PANEL_X = -6.0
-GRID_ORIGIN = (-1.5, 0.0, -2.5)
-GRID_STEP = (2.5, 0.0, 2.0)
+# 纯净模式(默认):PANEL_ON=False 不渲染左侧讲义栏,动画网格居中全屏。
+# agent 在用户关闭纯净模式时会翻转下一行布尔值(讲义栏+右置网格)。
+PANEL_ON = False
+
+if PANEL_ON:
+    PANEL_X = -6.0
+    GRID_ORIGIN = (-1.5, 0.0, -2.5)
+    GRID_STEP = (2.5, 0.0, 2.0)
+else:
+    # 纯净网格:生成代码习惯锚定 grid(0,0) 并使用 col 0-4 / row 0-3,
+    # 因此原点按「典型使用区间落在画面中部」定标(而非整张点阵几何居中)。
+    GRID_ORIGIN = (-3.5, 0.0, -1.6)
+    GRID_STEP = (2.5, 0.0, 1.7)
+
 LINE_WHITE = (0.92, 0.92, 0.92, 1.0)
 LINE_HIGHLIGHT = (0.98, 0.72, 0.15, 1.0)
 
@@ -51,6 +62,7 @@ class SceneCtx:
         self.font = _load_cjk_font()
         self.lines = []
         self.line_mats = []
+        self._fit_pts = []  # 取景点(x,z):对象初始位 + 动画目标位,供纯净模式自适应取景
         self._setup_camera_lights()
         self._setup_panel(title, lines)
 
@@ -68,6 +80,28 @@ class SceneCtx:
         cam_ob.location = (0.5, -14.0, 0.6)
         cam_ob.rotation_euler = (1.5708, 0.0, 0.0)
         self.scene.camera = cam_ob
+        self.cam = cam
+        self.cam_ob = cam_ob
+
+    def _track(self, *pts):
+        """登记取景点:3 元组/Vector 取 (x, z)。"""
+        for p in pts:
+            if p is None:
+                continue
+            self._fit_pts.append((p[0], p[-1]))
+
+    def _autofit_camera(self):
+        """纯净模式:按内容包围盒居中取景(LLM 用格区间不可控,固定原点无法保证居中)。"""
+        if PANEL_ON or not self._fit_pts:
+            return
+        xs = [p[0] for p in self._fit_pts]
+        zs = [p[1] for p in self._fit_pts]
+        span_x = max(max(xs) - min(xs), 4.0)
+        span_z = max(max(zs) - min(zs), 2.6)
+        self.cam_ob.location.x = (min(xs) + max(xs)) / 2
+        self.cam_ob.location.z = (min(zs) + max(zs)) / 2
+        # HORIZONTAL sensor fit:可视宽 = ortho_scale,可视高 = ortho_scale * RES_Y/RES_X
+        self.cam.ortho_scale = max(span_x, span_z * RES_X / RES_Y) * 1.25
 
         sun = bpy.data.lights.new("Sun", "SUN")
         sun.energy = 3.0
@@ -84,6 +118,8 @@ class SceneCtx:
         self.scene.collection.objects.link(fill_ob)
 
     def _setup_panel(self, title, lines):
+        if not PANEL_ON:
+            return  # 纯净模式:不渲染讲义栏;highlight_line 对空列表自动无操作
         self._text(title, (PANEL_X, 0.0, 4.2), size=0.5)
         for i, line in enumerate(lines):
             ob = self._text(line, (PANEL_X, 0.0, 3.0 - i * 0.9), size=0.38)
@@ -115,6 +151,7 @@ class SceneCtx:
     def axes_2d(self, size=4.5):
         """原点在 grid(0,0) 的平面坐标轴(x 横 / 竖直向上)。"""
         origin = self.grid(0, 0)
+        self._track(origin, (origin[0] + size, 0.0, origin[2]), (origin[0], 0.0, origin[2] + size))
         self._bar(Vector(origin), Vector(origin) + Vector((size, 0, 0)), (0.6, 0.62, 0.68), 0.03)
         self._bar(Vector(origin), Vector(origin) + Vector((0, 0, size)), (0.6, 0.62, 0.68), 0.03)
 
@@ -130,6 +167,7 @@ class SceneCtx:
     def arrow(self, p_from, p_to, color=(0.25, 0.55, 0.95), radius=0.05):
         """带箭头的向量:圆柱箭杆 + 圆锥箭头。坐标为 3 元组 (x, y, z)。"""
         p_from, p_to = Vector(p_from), Vector(p_to)
+        self._track(p_from, p_to)
         v = p_to - p_from
         d = v.normalized()
         tip_len = min(0.35, v.length * 0.4)
@@ -149,18 +187,21 @@ class SceneCtx:
         return shaft
 
     def sphere(self, pos, color=(0.4, 0.8, 0.4), radius=0.55):
+        self._track(pos)
         bpy.ops.mesh.primitive_uv_sphere_add(radius=radius, location=pos)
         ob = bpy.context.object
         ob.active_material = _mat("Sph", (*color, 1.0))
         return ob
 
     def cube(self, pos, color=(0.95, 0.55, 0.2), size=1.1):
+        self._track(pos)
         bpy.ops.mesh.primitive_cube_add(size=size, location=pos)
         ob = bpy.context.object
         ob.active_material = _mat("Cube", (*color, 1.0))
         return ob
 
     def label(self, text, pos, size=0.32):
+        self._track(pos, (pos[0] + len(str(text)) * size * 0.62, pos[1] if len(pos) > 1 else 0.0, pos[-1]))
         return self._text(text, pos, size)
 
     def highlight_line(self, i, frame):
@@ -175,6 +216,7 @@ class SceneCtx:
     # -- 关键帧助手 ---------------------------------------------------
 
     def animate_move(self, obj, to, f0, f1):
+        self._track(to)
         obj.keyframe_insert("location", frame=f0)
         obj.location = to
         obj.keyframe_insert("location", frame=f1)
@@ -192,6 +234,7 @@ class SceneCtx:
         out_dir = os.path.dirname(str(out))
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
+        self._autofit_camera()
         scene = self.scene
         scene.frame_start = 1
         scene.frame_end = frame_end

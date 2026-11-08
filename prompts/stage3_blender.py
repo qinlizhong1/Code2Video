@@ -14,7 +14,10 @@ ctx.finish(OUT, frame_end=150)             # 设 480p15/EEVEE/MP4 并渲染,必�
 
 
 def get_prompt3_code_blender(regenerate_note, section, base_src: str, out_path: str,
-                               line_frames: list = None, frame_end: int = 150) -> str:
+                               line_frames: list = None, frame_end: int = 150,
+                               clean_mode: bool = True) -> str:
+    clean_rule = """8. 纯净模式:骨架不渲染左侧讲义栏(PANEL_ON=False),ctx.highlight_line 自动无操作但仍须每块照写(时间锚纪律);动画网格已居中全屏,网格坐标只取 col 0-4 / row 0-3(更大值会出画)。
+""" if clean_mode else ""
     if line_frames:
         acc = 0
         rows = []
@@ -52,7 +55,7 @@ Generate a COMPLETE, runnable Blender Python script for one teaching section.
 5. 动画必须可视化对应讲稿行的语义(箭头=向量、球=点/粒子、cube=对象),不要做与该行无关的装饰动作。
 6. 脚本开头定义 `OUT = "{out_path}"`(相对路径,cwd 为 case 目录),最后一句调用 `ctx.finish(OUT, frame_end={frame_end})`。
 7. 只输出代码本身(单个 ```python 代码块),不要解释。
-
+{clean_rule}
 ## 输出结构示例(只示意结构,内容按本节写)
 ```python
 <骨架源码逐字粘贴>

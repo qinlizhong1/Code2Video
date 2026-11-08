@@ -1,5 +1,5 @@
 import React from "react";
-import { interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { getInputProps, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 
 /**
  * Code2Video Remotion 教学骨架。
@@ -8,14 +8,25 @@ import { interpolate, useCurrentFrame, useVideoConfig } from "remotion";
  * useTeach 接受两种行规格:
  *   - number(n):总时长均分 n 行(简单场景/测试)
  *   - number[](每行帧数):由口播真实时长换算的逐行预算(生产管线),与配音严格对齐
+ *
+ * 纯净模式(默认):不渲染左侧讲义栏,动画网格居中全屏。
+ * 渲染命令经 --props='{"clean":false} 切回讲义栏+右置网格。
  */
 
 export const FPS = 15;
 export const WIDTH = 854;
 export const HEIGHT = 480;
 
-// 右侧动画区网格(与 Manim/Blender 版语义一致)
-const GRID_OX = 420, GRID_OY = 380, GRID_DX = 70, GRID_DY = 60;
+const isClean = (): boolean => {
+  const p = getInputProps() as { clean?: boolean };
+  return p.clean !== false;
+};
+
+// 动画区网格(与 Manim/Blender 版语义一致):PANEL=讲义栏模式右置;CLEAN=居中全屏
+// CLEAN 原点按典型使用区间(col 0-3 / row 0-2)居中定标,而非整张点阵几何居中
+const GRID_PANEL = { ox: 420, oy: 380, dx: 70, dy: 60 };
+const GRID_CLEAN = { ox: 320, oy: 330, dx: 70, dy: 60 };
+const gridLayout = () => (isClean() ? GRID_CLEAN : GRID_PANEL);
 
 function lineWindows(total: number, spec: number | number[]): { starts: number[]; ends: number[] } {
   const starts: number[] = [], ends: number[] = [];
@@ -42,7 +53,8 @@ export function useTeach(lineSpec: number | number[]) {
   const win = (i: number): [number, number] => [starts[i], ends[i]];
   const lerp = (f: number, range: [number, number], output: [number, number]) =>
     interpolate(f, range, output, { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const grid = (col: number, row: number): [number, number] => [GRID_OX + col * GRID_DX, GRID_OY - row * GRID_DY];
+  const g = gridLayout();
+  const grid = (col: number, row: number): [number, number] => [g.ox + col * g.dx, g.oy - row * g.dy];
   return { frame, total, active, win, lerp, grid };
 }
 
@@ -78,7 +90,7 @@ export const Teach: React.FC<{
 
   return (
     <div style={{ flex: 1, backgroundColor: "#101319", fontFamily: '"PingFang SC", system-ui, sans-serif' }}>
-      <LecturePanel title={title} lines={lines} active={active} />
+      {isClean() ? null : <LecturePanel title={title} lines={lines} active={active} />}
       <svg width={WIDTH} height={HEIGHT} style={{ position: "absolute", top: 0, left: 0 }}>
         {children}
       </svg>
@@ -104,13 +116,17 @@ export const Arrow: React.FC<{
 };
 
 export const Axes2d: React.FC<{ x?: number; y?: number; size?: number; color?: string }> = ({
-  x = GRID_OX, y = GRID_OY, size = 240, color = "#7a8291",
-}) => (
-  <g>
-    <line x1={x} y1={y} x2={x + size} y2={y} stroke={color} strokeWidth={2} />
-    <line x1={x} y1={y} x2={x} y2={y - size} stroke={color} strokeWidth={2} />
-  </g>
-);
+  x, y, size = 240, color = "#7a8291",
+}) => {
+  const g = gridLayout();
+  const ox = x ?? g.ox, oy = y ?? g.oy;
+  return (
+    <g>
+      <line x1={ox} y1={oy} x2={ox + size} y2={oy} stroke={color} strokeWidth={2} />
+      <line x1={ox} y1={oy} x2={ox} y2={oy - size} stroke={color} strokeWidth={2} />
+    </g>
+  );
+};
 
 export const Square: React.FC<{ x: number; y: number; size?: number; color?: string; opacity?: number }> = ({
   x, y, size = 44, color = "#4a9d6f", opacity = 1,
