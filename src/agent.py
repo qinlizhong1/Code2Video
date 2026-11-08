@@ -119,6 +119,53 @@ from scope_refine import *
 from external_assets import process_storyboard_with_assets
 
 
+def check_section_timing(video_path, line_frames: list, fps: int = 15) -> dict:
+    """确定性时间检查(不进 VLM):
+    - 时长:ffprobe 实测 vs sum(line_frames)/fps,偏差 > max(2s, 15%) 判失败;
+    - 冻结:采样行(semantic_sample_indices)在 160x90 灰度下均值绝对差 <1.5 判无差异——
+      第 0 行比「本行行首帧 vs 本行 25% 处帧」,第 i>0 行比「上一行中点帧 vs 本行行首帧、
+      本行 25% 处帧」,两采样点均无差异才判该行冻结。
+    返回 {"ok", "budget_s", "actual_s", "frozen"}。"""
+    import cv2
+
+    frame_end = sum(line_frames)
+    budget_s = frame_end / fps
+    actual_s = ffprobe_duration(video_path)
+    ok_duration = abs(actual_s - budget_s) <= max(2.0, 0.15 * budget_s)
+
+    cap = cv2.VideoCapture(str(video_path))
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+
+    def grab(frame_idx):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, min(int(frame_idx), total - 1))
+        ok, frame = cap.read()
+        if not ok:
+            return None
+        return cv2.cvtColor(cv2.resize(frame, (160, 90)), cv2.COLOR_BGR2GRAY).astype(float)
+
+    def diff(a, b):
+        return float("inf") if a is None or b is None else float(abs(a - b).mean())
+
+    starts = []
+    acc = 0
+    for f in line_frames:
+        starts.append(acc)
+        acc += f
+
+    frozen = []
+    for i in semantic_sample_indices(len(line_frames)):
+        s = starts[i] * 1.0
+        if i == 0:
+            a, b = grab(s), grab(s + line_frames[i] * 0.25)
+            frozen.append(i) if diff(a, b) < 1.5 else None
+        else:
+            base = grab(starts[i - 1] + line_frames[i - 1] * 0.5)
+            frozen.append(i) if diff(base, grab(s)) < 1.5 and diff(base, grab(s + line_frames[i] * 0.25)) < 1.5 else None
+    cap.release()
+    return {"ok": ok_duration and not frozen, "budget_s": round(budget_s, 2),
+            "actual_s": round(actual_s, 2), "frozen": frozen}
+
+
 @dataclass
 class Section:
     id: str
@@ -257,6 +304,7 @@ class TeachingVideoAgent:
         self.narration_script = None
         self.enhanced_storyboard = None
         self.section_timelines = {}
+        self._timing_retried = set()
         self.sections = []
         self.section_codes = {}
         self.section_videos = {}
@@ -811,6 +859,24 @@ class TeachingVideoAgent:
         except Exception as e:
             print(f"⚠️ timeline.json 写入失败({e})")
 
+    def _write_timing(self, section_id: str, result: dict) -> None:
+        """时间检查结果合入 alignment.json(该节 dict 的 timing 键)。"""
+        try:
+            p = self.output_dir / "alignment.json"
+            data = {}
+            if p.exists():
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    data = {}
+            sec = data.get(section_id)
+            if not isinstance(sec, dict):
+                sec = data[section_id] = {}
+            sec["timing"] = result
+            p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:
+            print(f"⚠️ timing 记录失败({e})")
+
     def _write_alignment(self, section_id: str, checked: int, matched: int, rows: list):
         """对齐分落盘(每节最终态;rewrites 由反馈循环补写)。"""
         try:
@@ -978,6 +1044,17 @@ class TeachingVideoAgent:
                         self.generate_section_code(section, attempt=regenerate_attempt + 1)
                     success = self.debug_and_fix_code(section_id, max_fix_attempts=self.max_fix_bug_tries)
                     if success:
+                        timing = self.section_timelines.get(section_id)
+                        if timing and timing.get("line_frames"):
+                            result = check_section_timing(self.section_videos.get(section_id),
+                                                          timing["line_frames"], timing["fps"])
+                            if not result["ok"]:
+                                print(f"⏱ {section_id} 时间检查未过:{result}")
+                                self._write_timing(section_id, result)
+                                if section_id not in self._timing_retried:
+                                    self._timing_retried.add(section_id)
+                                    success = False
+                                    continue
                         break
                     else:
                         pass
