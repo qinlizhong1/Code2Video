@@ -143,3 +143,14 @@ export const Label: React.FC<{ x: number; y: number; text: string; color?: strin
     {text}
   </text>
 );
+
+// 镜头原语:以画布中心为支点的移动+缩放变换组(包住动画元素)
+export const Cam: React.FC<{
+  t0: number; t1: number; x0: number; y0: number; z0: number;
+  x1: number; y1: number; z1: number; children?: React.ReactNode;
+}> = ({ t0, t1, x0, y0, z0, x1, y1, z1, children }) => {
+  const frame = useCurrentFrame();
+  const k = interpolate(frame, [t0, t1], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const cx = x0 + (x1 - x0) * k, cy = y0 + (y1 - y0) * k, z = z0 + (z1 - z0) * k;
+  return <g transform={`translate(${WIDTH / 2 - cx * z}, ${HEIGHT / 2 - cy * z}) scale(${z})`}>{children}</g>;
+};

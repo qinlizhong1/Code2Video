@@ -1,5 +1,5 @@
 API_DOC = """可用 API(必须从 "./skeleton" import,禁止内联其源码、禁止调用其它 Remotion 底层 API):
-import { Teach, useTeach, Arrow, Axes2d, Square, Circle, Label } from "./skeleton";
+import { Teach, useTeach, Arrow, Axes2d, Square, Circle, Label, Cam } from "./skeleton";
 
 const t = useTeach(LINES.length)
   → t.frame 当前帧(0..149) | t.total 总帧数 150
@@ -15,6 +15,7 @@ const t = useTeach(LINES.length)
 <Square x y size color opacity/>       方块(中心定位)
 <Circle x y r color opacity/>          圆(中心定位)
 <Label x y text color fontSize opacity/> 文本标签(支持中文)
+<Cam t0 t1 x0 y0 z0 x1 y1 z1>…</Cam>     镜头移动/变焦(包住动画元素,画布中心支点,z=缩放)
 """
 
 
