@@ -247,12 +247,20 @@ class ManimCodeErrorAnalyzer:
         return f"Check whether the {obj_type} object has the {attr_name} attribute"
 
 
+ENGINE_PERSONA = {
+    "manim": "expert Manim Community Edition v0.19.0 developer. Keep the code in Python",
+    "blender": "expert Blender 5.x Python (bpy) developer working only with the provided skeleton primitives. Keep the code in Python",
+    "remotion": "expert Remotion (React + TypeScript) developer working only with the skeleton API from \"./skeleton\". 保持原语言 TypeScript/TSX,禁止改写为 Python",
+}
+
+
 class ScopeRefineFixer:
 
-    def __init__(self, gpt_request_func, MAX_CODE_TOKEN_LENGTH):
+    def __init__(self, gpt_request_func, MAX_CODE_TOKEN_LENGTH, engine="manim"):
         self.analyzer = ManimCodeErrorAnalyzer()
         self.request_gpt = gpt_request_func
         self.MAX_CODE_TOKEN_LENGTH = MAX_CODE_TOKEN_LENGTH
+        self.engine = engine
 
         self.common_fixes = self._load_common_fixes()
         self.error_patterns = self._load_error_patterns()
@@ -330,6 +338,11 @@ class ScopeRefineFixer:
 
     def validate_code_syntax(self, code: str) -> Tuple[bool, Optional[str]]:
         """Validate code syntax correctness"""
+        if getattr(self, "engine", "manim") == "remotion":
+            # TSX 无法用 Python ast 校验;入口要件齐全即可,真实验证交给 remotion render
+            if "registerRoot" in code and "Composition" in code:
+                return True, None
+            return False, "TSX entry missing registerRoot/Composition"
         try:
             compile(code, "<string>", "exec")
             return True, None
@@ -340,6 +353,8 @@ class ScopeRefineFixer:
 
     def dry_run_test(self, code: str, section_id: str, output_dir: Path) -> Tuple[bool, Optional[str]]:
         """Execute dry run test (do not render video)"""
+        if getattr(self, "engine", "manim") == "remotion":
+            return True, None  # 无 Python 可 dry-run,验证由实际 render 承担
         test_file = output_dir / f"test_{section_id}.py"
 
         # Create test version of code (add quick exit)
@@ -375,10 +390,12 @@ class ScopeRefineFixer:
             return None
 
         # Remove markdown code block markers
-        if "```python" in code:
+        if "```tsx" in code:
+            code = code.split("```tsx")[1].split("```")[0].strip()
+        elif "```python" in code:
             code = code.split("```python")[1].split("```")[0].strip()
         elif "```" in code:
-            code = code.split("```")[1].strip()
+            code = code.split("```")[1].split("```")[0].strip()
 
         # Remove extra empty lines
         lines = code.split("\n")
@@ -408,8 +425,9 @@ class ScopeRefineFixer:
         else:
             strategy = "complete_rewrite"
 
+        persona = ENGINE_PERSONA.get(self.engine, ENGINE_PERSONA["manim"])
         base_prompt = f"""
-        You are an expert Manim Community Edition v0.19.0 developer. Fix the following code error with high precision.
+        You are an {persona}. Fix the following code error with high precision.
 
         **Error Analysis:**
         - Error Type: {error_type}
@@ -577,8 +595,9 @@ class ScopeRefineFixer:
         error_type, error_category, suggestions = self.classify_error(error_msg)
         error_context = self.extract_error_context(error_msg)
 
+        persona = ENGINE_PERSONA.get(self.engine, ENGINE_PERSONA["manim"])
         prompt = f"""
-        You are an expert Manim Community Edition v0.19.0 developer. Fix the error in the following code block.
+        You are an {persona}. Fix the error in the following code block.
 
         **Error Analysis:**
         - Error Type: {error_type}

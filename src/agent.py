@@ -18,6 +18,21 @@ from prompts import get_prompt3_code_blender  # 未列入 prompts.__all__ 的显
 from gpt_request import request_vlm_images
 
 BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
+REMOTION_DIR = Path(__file__).resolve().parent / "remotion"
+
+
+def section_code_file(engine: str, output_dir, section_id: str) -> Path:
+    """每节生成代码的持久化文件(case 目录内,便于调试循环读写)。"""
+    ext = ".tsx" if engine == "remotion" else ".py"
+    return Path(output_dir) / f"{section_id}{ext}"
+
+
+def stage_remotion_entry(output_dir, section_id: str) -> Path:
+    """把 case 内的 section_N.tsx 复制进 remotion 工程作为渲染入口(可解析 ./skeleton)。"""
+    entry = REMOTION_DIR / "src" / f"Section_{section_id.split('_')[-1]}.tsx"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(output_dir) / f"{section_id}.tsx", entry)
+    return entry
 
 
 def ffprobe_duration(path) -> float:
@@ -88,16 +103,29 @@ class VideoFeedback:
     raw_response: Optional[str] = None
 
 
-def render_section_cmd(engine: str, code_file: str, scene_name: str) -> list:
+def render_section_cmd(engine: str, code_file: str, scene_name: str, output_dir=None, entry=None):
+    """Returns (cmd, cwd): manim/blender run in the case dir; remotion runs in its npm project."""
+    if engine == "remotion":
+        out_abs = Path(output_dir) / "media" / "videos" / Path(code_file).stem / "480p15" / f"{scene_name}.mp4"
+        cmd = ["node", "node_modules/.bin/remotion", "render", str(entry), scene_name,
+               str(out_abs), "--codec=h264", "--log=error"]
+        return cmd, REMOTION_DIR
     if engine == "blender":
-        return ["blender", "-b", "-P", code_file]
-    return ["manim", "-ql", str(code_file), scene_name]
+        return ["blender", "-b", "-P", code_file], output_dir
+    return ["manim", "-ql", str(code_file), scene_name], output_dir
 
 
 def check_engine(engine: str):
     if engine == "blender" and not shutil.which("blender"):
         print("错误: 未找到 blender 命令。请先安装: brew install --cask blender")
         raise SystemExit(2)
+    if engine == "remotion":
+        if not shutil.which("node"):
+            print("错误: 未找到 node 命令。请先安装 Node.js")
+            raise SystemExit(2)
+        if not (REMOTION_DIR / "node_modules" / ".bin" / "remotion").exists():
+            print(f"错误: remotion 依赖未安装。请执行: cd {REMOTION_DIR} && npm install")
+            raise SystemExit(2)
 
 
 def clear_stale_output(output_dir, section_id: str, scene_name: str) -> list:
@@ -163,7 +191,8 @@ class TeachingVideoAgent:
         self.assets_dir.mkdir(exist_ok=True)
 
         """3. ScopeRefine & Anchor Visual"""
-        self.scope_refine_fixer = ScopeRefineFixer(self.API, self.max_code_token_length)
+        self.scope_refine_fixer = ScopeRefineFixer(self.API, self.max_code_token_length,
+                                                   engine=getattr(cfg, "engine", "manim"))
         self.extractor = GridPositionExtractor()
 
         """4. External Database"""
@@ -449,8 +478,9 @@ class TeachingVideoAgent:
             return storyboard_data
 
     def generate_section_code(self, section: Section, attempt: int = 1, feedback_improvements=None) -> str:
-        """Generate Manim code for a single section"""
-        code_file = self.output_dir / f"{section.id}.py"
+        """Generate animation code for a single section (engine-aware)."""
+        engine = getattr(self.cfg, "engine", "manim")
+        code_file = section_code_file(engine, self.output_dir, section.id)
 
         if attempt == 1 and code_file.exists() and not feedback_improvements:
             print(f"📂 Found existing code for {section.id}, reading...")
@@ -481,12 +511,17 @@ class TeachingVideoAgent:
                 )
 
         else:
-            if getattr(self.cfg, "engine", "manim") == "blender":
+            if engine == "blender":
                 scene_name = f"{section.id.title().replace('_', '')}Scene"
                 out_rel = f"media/videos/{section.id}/480p15/{scene_name}.mp4"
                 code_gen_prompt = get_prompt3_code_blender(
                     regenerate_note=regenerate_note, section=section,
                     base_src=BLENDER_BASE_SRC, out_path=out_rel,
+                )
+            elif engine == "remotion":
+                scene_name = f"{section.id.title().replace('_', '')}Scene"
+                code_gen_prompt = get_prompt3_code_remotion(
+                    regenerate_note=regenerate_note, section=section, scene_id=scene_name,
                 )
             else:
                 code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class)
@@ -503,13 +538,15 @@ class TeachingVideoAgent:
                 code = response.choices[0].message.content
             except Exception:
                 code = str(response)
-        if "```python" in code:
+        if "```tsx" in code:
+            code = code.split("```tsx")[1].split("```")[0].strip()
+        elif "```python" in code:
             code = code.split("```python")[1].split("```")[0].strip()
         elif "```" in code:
-            code = code.split("```")[1].strip()
+            code = code.split("```")[1].split("```")[0].strip()
 
-        # Replace base class(manim 专属;blender 脚本已内联骨架)
-        if getattr(self.cfg, "engine", "manim") != "blender":
+        # Replace base class(仅 manim:blender 内联骨架,remotion import 骨架)
+        if engine == "manim":
             code = replace_base_class(code, base_class)
 
         with open(code_file, "w", encoding="utf-8") as f:
@@ -528,16 +565,18 @@ class TeachingVideoAgent:
 
             try:
                 scene_name = f"{section_id.title().replace('_', '')}Scene"
-                code_file = f"{section_id}.py"
                 engine = getattr(self.cfg, "engine", "manim")
+                code_file = section_code_file(engine, self.output_dir, section_id)
                 clear_stale_output(self.output_dir, section_id, scene_name)
-                cmd = render_section_cmd(engine, code_file, scene_name)
+                entry = stage_remotion_entry(self.output_dir, section_id) if engine == "remotion" else None
+                cmd, render_cwd = render_section_cmd(engine, code_file.name, scene_name,
+                                                     output_dir=self.output_dir, entry=entry)
 
-                result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.output_dir, timeout=600)
+                result = subprocess.run(cmd, capture_output=True, text=True, cwd=render_cwd, timeout=600)
 
                 if result.returncode == 0:
                     video_patterns = [
-                        self.output_dir / "media" / "videos" / f"{code_file.replace('.py', '')}" / "480p15" / f"{scene_name}.mp4",
+                        self.output_dir / "media" / "videos" / code_file.stem / "480p15" / f"{scene_name}.mp4",
                         self.output_dir / "media" / "videos" / "480p15" / f"{scene_name}.mp4",
                     ]
 
@@ -1122,7 +1161,7 @@ def build_and_parse_args():
     parser.add_argument("--script_file", type=str, default=None, help="authoritative narration script JSON; drives outline & storyboard")
     parser.add_argument("--regen_section", type=str, default=None, help="regenerate a single section (e.g. section_5) from the case's frozen storyboard")
     parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section")
-    parser.add_argument("--engine", choices=["manim", "blender"], default="manim", help="rendering engine for section code + render loop")
+    parser.add_argument("--engine", choices=["manim", "blender", "remotion"], default="manim", help="rendering engine for section code + render loop")
 
     return parser.parse_args()
 
