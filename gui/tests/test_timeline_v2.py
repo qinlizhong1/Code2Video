@@ -36,6 +36,17 @@ def test_record_audio_actual_skips_unknown_scene(tmp_path):
     assert record_audio_actual(p, "section_9", [(0, 1)], 1.0) is False
 
 
+def test_merge_scene_preserves_audio_truth(tmp_path):
+    p = _mk_timeline(tmp_path)
+    record_audio_actual(p, "section_1", [(0.0, 2.1)], 2.2, words=[[{"t": "a", "s": 0, "e": 2}]])
+    # retime/regen 场景:新 scene 覆盖,音频三键必须保留
+    merge_scene(p, "manim", 15, scene_entry("section_1", "t", ["a", "b"], [50, 60], 119, manual=True))
+    s = json.loads(p.read_text(encoding="utf-8"))["scenes"][0]
+    assert s["audio_actual"][0]["end_s"] == 2.1
+    assert s["words"][0][0]["t"] == "a"
+    assert s["line_frames"] == [50, 60] and s["manual"] is True
+
+
 def test_override_roundtrip_and_guard(tmp_path):
     save_override(tmp_path, "section_1", [20, 30], n_lines=2, note="人工")
     assert load_overrides(tmp_path) == {"section_1": {"line_frames": [20, 30], "note": "人工"}}

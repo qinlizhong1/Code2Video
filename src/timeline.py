@@ -80,6 +80,10 @@ def merge_scene(timeline_path: Path, engine: str, fps: int, scene: dict) -> None
     scenes = data.get("scenes", [])
     for i, s in enumerate(scenes):
         if s.get("scene_id") == sid:
+            # 音频实测三键与渲染无关(retime/regen 不改音频),替换时保留
+            for k in ("audio_actual", "words", "visual_actual_s"):
+                if k in s and k not in scene:
+                    scene[k] = s[k]
             scenes[i] = scene  # 原地替换,保持播放顺序
             break
     else:

@@ -39,8 +39,8 @@ def manim_base_source(clean: bool) -> str:
 
 
 def narration_line_seconds(lines: list, voice: str = TTS_VOICE_DEFAULT) -> list:
-    """TTS 预合成(共享缓存)测每行真实语音秒数,供 blender/remotion 帧预算。"""
-    from postprocess_voice import tts_line_cached, trim_silence
+    """TTS 预合成(共享缓存)测每行真实语音秒数,供三引擎帧预算;顺带缓存词级时间戳。"""
+    from postprocess_voice import tts_line_words, trim_silence
     from pydub import AudioSegment
 
     TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -49,7 +49,7 @@ def narration_line_seconds(lines: list, voice: str = TTS_VOICE_DEFAULT) -> list:
     secs = []
     for i, text in enumerate(lines):
         mp3 = pre / f"pre_{i}_{abs(hash((text, voice))) % 99991}.mp3"
-        tts_line_cached(text, mp3, voice, cache_dir=TTS_CACHE_DIR)
+        tts_line_words(text, voice, mp3, cache_dir=TTS_CACHE_DIR)
         seg = trim_silence(AudioSegment.from_file(str(mp3)))
         secs.append(len(seg) / 1000.0)
     return secs
