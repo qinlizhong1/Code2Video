@@ -119,6 +119,13 @@ from scope_refine import *
 from external_assets import process_storyboard_with_assets
 
 
+def build_instruction_note(instruction: str) -> str:
+    """人工审核指令注入 codegen prompt(空指令零注入)。"""
+    if not instruction:
+        return ""
+    return f"人工指令(用户审核反馈,优先级最高):{instruction}\n"
+
+
 def code_has_line_frames_constant(code: str, line_frames: list) -> bool:
     """生成代码是否逐字含 LINE_FRAMES 常量(值与预算一致,容忍空格)。"""
     pat = r"LINE_FRAMES\s*=\s*\[" + r"\s*,\s*".join(str(int(f)) for f in line_frames) + r"\s*\]"
@@ -265,6 +272,7 @@ class RunConfig:
     engine: str = "manim"
     max_semantic_rewrites: int = 2
     clean_mode: bool = True
+    regen_instruction: str = ""
 
 
 class TeachingVideoAgent:
@@ -606,6 +614,7 @@ class TeachingVideoAgent:
         regenerate_note = ""
         if attempt > 1:
             regenerate_note = get_regenerate_note(attempt, MAX_REGENERATE_TRIES=self.max_regenerate_tries)
+        regenerate_note = build_instruction_note(getattr(self.cfg, "regen_instruction", "")) + regenerate_note
 
         # Add MLLM feedback and improvement suggestions
         if feedback_improvements:
@@ -1483,6 +1492,7 @@ def build_and_parse_args():
     parser.add_argument("--knowledge_point", type=str, help="if knowledge_file not given, can ignore", default=None)
     parser.add_argument("--script_file", type=str, default=None, help="authoritative narration script JSON; drives outline & storyboard")
     parser.add_argument("--regen_section", type=str, default=None, help="regenerate a single section (e.g. section_5) from the case's frozen storyboard")
+    parser.add_argument("--instruction", type=str, default=None, help="human review instruction injected into regen codegen prompt")
     parser.add_argument("--retime_section", type=str, default=None, help="re-render one section with new LINE_FRAMES (no LLM); e.g. section_5")
     parser.add_argument("--line_frames", type=str, default=None, help="comma-separated per-line frames for --retime_section, e.g. 30,40,50")
     parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section/--retime_section")
@@ -1550,7 +1560,8 @@ if __name__ == "__main__":
         if not case_dir or not case_dir.exists():
             raise SystemExit(f"case dir not found: {args.case_dir}")
         cfg = RunConfig(api=request_claude_token, use_feedback=args.use_feedback, use_assets=False,
-                        engine=args.engine, clean_mode=not args.lecture_panel)
+                        engine=args.engine, clean_mode=not args.lecture_panel,
+                        regen_instruction=args.instruction or "")
         inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
         stray_dir = inst.output_dir
         inst.output_dir = case_dir

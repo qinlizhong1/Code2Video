@@ -74,6 +74,8 @@ def start_regen(request: Request, body: dict):
     ]
     if body.get("lecture_panel"):
         cmd += ["--lecture_panel"]
+    if body.get("instruction"):
+        cmd += ["--instruction", str(body["instruction"])]
     try:
         job_id = _jobs(request).start("regen", cmd, mutex="pipeline")
     except MutexHeldError as e:

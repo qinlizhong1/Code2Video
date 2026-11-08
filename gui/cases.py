@@ -173,6 +173,8 @@ def case_detail(case: Path) -> dict:
             "id": sec["id"],
             "title": sec["title"],
             "lines": narration.get(sec["id"]) or sec.get("lecture_lines", []),
+            "animations": sec.get("animations", []),
+            "review_status": sec.get("review_status", "pending"),
             "video": str(_find_section_video(case, sec["id"])) if _find_section_video(case, sec["id"]) else None,
         })
 
