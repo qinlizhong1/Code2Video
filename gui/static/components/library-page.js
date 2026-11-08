@@ -40,7 +40,8 @@ const LibraryPage = {
 
     <div class="card">
       <h3 style="margin:0 0 10px;font-size:15px">分节({{ detail.sections.length }})</h3>
-      <div v-for="s in detail.sections" :key="s.id" class="row" style="padding:8px 0;border-bottom:1px solid #eef">
+      <div v-for="s in detail.sections" :key="s.id">
+      <div class="row" style="padding:8px 0;border-bottom:1px solid #eef">
         <b style="width:90px">{{ s.id.replace('section_','第') + '节' }}</b>
         <div style="flex:1">
           <div>{{ s.title }}</div>
@@ -63,6 +64,7 @@ const LibraryPage = {
             <div style="margin-top:4px">{{ r.line }}</div>
           </div>
         </div>
+      </div>
       </div>
     </div>
 
