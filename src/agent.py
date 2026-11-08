@@ -144,6 +144,41 @@ def rewrite_line_frames_constant(code: str, new_frames: list) -> str:
     return code
 
 
+def parse_line_frames_constant(code: str) -> list | None:
+    """code_only 用:只读解析 LINE_FRAMES 字面量(非法/缺失返回 None)。"""
+    m = re.search(r"LINE_FRAMES\s*=\s*\[([^\]]*)\]", code)
+    if not m:
+        return None
+    try:
+        frames = [int(x) for x in m.group(1).split(",") if x.strip()]
+    except ValueError:
+        return None
+    return frames or None
+
+
+def synthesize_storyboard_from_code(case_dir, engine: str) -> dict:
+    """code_only 用:无 storyboard 时从 section 代码文件名合成最小 storyboard(数字序)。"""
+    pattern = "section_*.tsx" if engine == "remotion" else "section_*.py"
+    ids = sorted(
+        (p.stem for p in Path(case_dir).glob(pattern)),
+        key=lambda s: (0, int(m.group(1))) if (m := re.search(r"(\d+)$", s)) else (1, s),
+    )
+    return {"sections": [
+        {"id": sid, "title": sid, "lecture_lines": [], "animations": []} for sid in ids
+    ]}
+
+
+def find_section_video(output_dir, section_id: str) -> Path | None:
+    """定位该节已渲染视频(quality 优先级循环 + 旧版平铺布局兜底)。"""
+    scene = f"{section_id.title().replace('_', '')}Scene.mp4"
+    for quality in ("1080p60", "720p30", "480p15"):
+        p = Path(output_dir) / "media" / "videos" / section_id / quality / scene
+        if p.exists():
+            return p
+    p = Path(output_dir) / "media" / "videos" / "480p15" / scene
+    return p if p.exists() else None
+
+
 def check_section_timing(video_path, line_frames: list, fps: int = 15) -> dict:
     """确定性时间检查(不进 VLM):
     - 时长:ffprobe 实测 vs sum(line_frames)/fps,偏差 > max(2s, 15%) 判失败;
