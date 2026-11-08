@@ -44,7 +44,7 @@ def test_semantic_mismatch_triggers_rewrite(monkeypatch, tmp_path):
 
     def fake_vlm(prompt, image_paths, max_tokens=800, max_retries=3):
         captured["prompt"] = prompt
-        return _Resp('{"matches": [true, false], "issues": ["", "画面没有展示向量相加的过程"]}')
+        return _Resp('{"match": [true, false], "missing": ["", "画面没有展示向量相加的过程"]}')
 
     monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
     monkeypatch.setattr(agent, "semantic_frame_times", lambda duration_s, n_lines: [0.5] * n_lines)
@@ -106,3 +106,102 @@ def test_semantic_prompt_requires_element_inventory():
     p = get_prompt4_semantic(["向量 A 沿 x 轴"])
     assert "元素" in p and ("先列出" in p or "清单" in p)   # 先列画面元素再判 match
     assert "missing" in p                                    # 指出讲稿提到但画面缺失的概念
+
+
+def test_feedback_loops_semantic_retry_budget(monkeypatch, tmp_path):
+    """闭环加深:语义不符→重写→复检,至多 max_semantic_rewrites 次;排版轮不受扰。"""
+    calls = {"semantic": 0, "layout": 0, "optimize": 0}
+
+    class FB:
+        def __init__(self, has_issues, imp):
+            self.has_issues = has_issues
+            self.suggested_improvements = imp
+
+    def fake_get_fb(self, section, video_path, round_number=1):
+        if round_number == 1:
+            calls["semantic"] += 1
+            if calls["semantic"] <= 2:   # 前两次不符,第三次通过
+                return FB(True, ["[SEMANTIC] x"])
+            return FB(False, [])
+        calls["layout"] += 1
+        return FB(False, [])
+
+    def fake_optimize(self, section, feedback):
+        if feedback.has_issues:      # 只统计真正的重写(排版轮无 issues 也会调 optimize,no-op)
+            calls["optimize"] += 1
+        return True
+
+    monkeypatch.setattr(agent.TeachingVideoAgent, "get_mllm_feedback", fake_get_fb)
+    monkeypatch.setattr(agent.TeachingVideoAgent, "optimize_with_feedback", fake_optimize)
+
+    inst = agent.TeachingVideoAgent.__new__(agent.TeachingVideoAgent)
+    inst.learning_topic = "T"
+    inst.feedback_rounds = 2
+    inst.max_semantic_rewrites = 2
+    inst.section_videos = {"section_1": "/tmp/v.mp4"}
+    inst.video_feedbacks = {}
+    inst.output_dir = tmp_path
+    (tmp_path / "alignment.json").write_text(
+        '{"section_1": {"checked": 1, "matched": 0, "score": 0.0, "rewrites": 0, "rows": []}}', encoding="utf-8")
+
+    sec = Section(id="section_1", title="t", lecture_lines=["a"], animations=["x"])
+    inst._run_feedback_loops(sec, "section_1")
+
+    import json as _json
+    al = _json.loads((tmp_path / "alignment.json").read_text(encoding="utf-8"))
+    assert al["section_1"]["rewrites"] == 2  # 闭环次数入档
+
+    assert calls["semantic"] == 3      # 两次不符 + 一次复检通过
+    assert calls["optimize"] == 2      # 恰好用满预算
+    assert calls["layout"] == 1        # 排版轮照常一轮
+
+
+def test_semantic_writes_alignment_json(monkeypatch, tmp_path):
+    import json as _json
+
+    def fake_vlm(prompt, image_paths, max_tokens=800, max_retries=3):
+        return _Resp('{"match": [true, false], "missing": ["", "相加过程"]}')
+
+    monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
+    monkeypatch.setattr(agent, "semantic_frame_times", lambda d, n: [0.5] * n)
+    monkeypatch.setattr(agent, "extract_frames", lambda v, t: ["/tmp/f.png"] * len(t))
+    monkeypatch.setattr(agent, "ffprobe_duration", lambda p: 10.0)
+
+    inst = agent.TeachingVideoAgent.__new__(agent.TeachingVideoAgent)
+    inst.learning_topic = "T"; inst.feedback_rounds = 2
+    inst.section_codes = {"s": "c"}; inst.video_feedbacks = {}
+    inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
+    inst.narration_script = None
+    inst.output_dir = tmp_path
+
+    sec = Section(id="s", title="t", lecture_lines=["行一", "行二"], animations=["a1", "a2"])
+    fb = inst.get_mllm_feedback(sec, "/tmp/v.mp4", round_number=1)
+
+    data = _json.loads((tmp_path / "alignment.json").read_text(encoding="utf-8"))
+    assert "s" in data
+    entry = data["s"]
+    assert entry["checked"] == 2 and entry["matched"] == 1
+    assert abs(entry["score"] - 0.5) < 1e-9
+    assert entry["rows"][1]["match"] is False and "相加过程" in entry["rows"][1]["missing"]
+
+
+def test_parse_failure_writes_nothing(monkeypatch, tmp_path):
+    def fake_vlm(prompt, image_paths, max_tokens=800, max_retries=3):
+        return _Resp("这不是JSON")
+
+    monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
+    monkeypatch.setattr(agent, "semantic_frame_times", lambda d, n: [0.5] * n)
+    monkeypatch.setattr(agent, "extract_frames", lambda v, t: ["/tmp/f.png"] * len(t))
+    monkeypatch.setattr(agent, "ffprobe_duration", lambda p: 10.0)
+
+    inst = agent.TeachingVideoAgent.__new__(agent.TeachingVideoAgent)
+    inst.learning_topic = "T"; inst.feedback_rounds = 2
+    inst.section_codes = {"s": "c"}; inst.video_feedbacks = {}
+    inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
+    inst.narration_script = None
+    inst.output_dir = tmp_path
+
+    sec = Section(id="s", title="t", lecture_lines=["行一"], animations=["a"])
+    fb = inst.get_mllm_feedback(sec, "/tmp/v.mp4", round_number=1)
+    assert fb.has_issues is False
+    assert not (tmp_path / "alignment.json").exists()   # 解析失败不得写虚假满分

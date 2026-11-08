@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -35,3 +36,14 @@ def test_case_detail_sections(tmp_path):
     assert detail["sections"][0]["id"] == "section_1"
     assert detail["sections"][0]["video"].endswith("Section1Scene.mp4")
     assert detail["final_video"] is not None
+
+
+def test_list_cases_alignment_score(tmp_path):
+    case = _make_case(tmp_path / "P1_CLAUDE" / "0-主题")
+    (case / "alignment.json").write_text(json.dumps({
+        "section_1": {"checked": 4, "matched": 4, "score": 1.0, "rewrites": 0, "rows": []},
+        "section_2": {"checked": 4, "matched": 2, "score": 0.5, "rewrites": 1, "rows": []},
+    }), encoding="utf-8")
+    items = cases_mod.list_cases(tmp_path)
+    assert items[0]["alignment_score"] == 0.75   # 行数加权:6/8
+    assert items[0]["alignment_rewrites"] == 1

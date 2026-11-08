@@ -66,6 +66,7 @@ def list_cases(cases_root: Path) -> list:
             if final:
                 item["final_video"] = str(final)
                 item["duration"] = _ffprobe_duration(final)
+            item["alignment_score"], item["alignment_rewrites"] = _alignment_summary(case)
             items.append(item)
     items.sort(key=lambda x: x["mtime"], reverse=True)
     return items
@@ -120,6 +121,21 @@ def extract_review_frames(case: Path, section_id: str) -> list:
         })
     cap.release()
     return rows
+
+
+def _alignment_summary(case: Path):
+    p = case / "alignment.json"
+    if not p.exists():
+        return None, None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None, None
+    checked = sum(v.get("checked", 0) for v in data.values() if isinstance(v, dict))
+    matched = sum(v.get("matched", 0) for v in data.values() if isinstance(v, dict))
+    rewrites = sum(v.get("rewrites", 0) for v in data.values() if isinstance(v, dict))
+    score = round(matched / checked, 3) if checked else None
+    return score, rewrites
 
 
 def case_detail(case: Path) -> dict:

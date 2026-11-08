@@ -181,6 +181,7 @@ class RunConfig:
     max_feedback_gen_code_tries: int = 3
     max_mllm_fix_bugs_tries: int = 3
     engine: str = "manim"
+    max_semantic_rewrites: int = 2
 
 
 class TeachingVideoAgent:
@@ -206,6 +207,7 @@ class TeachingVideoAgent:
         self.max_regenerate_tries = cfg.max_regenerate_tries
         self.max_feedback_gen_code_tries = cfg.max_feedback_gen_code_tries
         self.max_mllm_fix_bugs_tries = cfg.max_mllm_fix_bugs_tries
+        self.max_semantic_rewrites = getattr(cfg, "max_semantic_rewrites", 2)
 
         """2. Path for output"""
         self.folder = folder
@@ -700,12 +702,83 @@ class TeachingVideoAgent:
                 raw_response=f"Error: {str(e)}",
             )
 
+    def _run_feedback_loops(self, section: Section, section_id: str):
+        """轮1:语义(重写→复检,至多 max_semantic_rewrites 次);轮2+:排版。"""
+        # —— 语义闭环(加深):检查→(不符)重写→复检,重写至多 budget 次 ——
+        budget = max(1, getattr(self, "max_semantic_rewrites", 2))
+        rewrites = 0
+        while True:
+            current_video = self.section_videos.get(section_id)
+            if not current_video:
+                print(f"❌ {self.learning_topic} {section_id} no video available for MLLM feedback")
+                return
+            try:
+                feedback = self.get_mllm_feedback(section, current_video, round_number=1)
+                if not feedback.has_issues:
+                    break
+                if rewrites >= budget:
+                    print(f"⚠️ {self.learning_topic} {section_id} 语义重写预算耗尽({budget}),残留不匹配已记录")
+                    break
+                rewrites += 1
+                print(f"🔁 {self.learning_topic} {section_id} 语义重写 {rewrites}/{budget}")
+                ok = self.optimize_with_feedback(section, feedback)
+                if not ok:
+                    print(f"⚠️ {self.learning_topic} {section_id} 语义重写失败,保留当前版本")
+                    break
+            except Exception as e:
+                print(f"⚠️ {self.learning_topic} {section_id} 语义轮异常: {e}")
+                break
+
+        # —— 闭环次数入档 ——
+        try:
+            p = self.output_dir / "alignment.json"
+            data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+            if section_id in data:
+                data[section_id]["rewrites"] = rewrites
+                p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:
+            print(f"⚠️ alignment rewrites 戳记失败: {e}")
+
+        # —— 排版轮(原逻辑)——
+        for round in range(1, self.feedback_rounds):
+            current_video = self.section_videos.get(section_id)
+            if not current_video:
+                return
+            try:
+                feedback = self.get_mllm_feedback(section, current_video, round_number=round + 1)
+                ok = self.optimize_with_feedback(section, feedback)
+                if not ok:
+                    print(f"⚠️ {self.learning_topic} {section_id} round {round+1} 优化失败,用当前版本")
+            except Exception as e:
+                print(f"⚠️ {self.learning_topic} {section_id} round {round+1} 异常: {e}")
+                continue
+
     def _section_narration_lines(self, section: Section) -> list:
         if getattr(self, "narration_script", None):
             for s in self.narration_script.get("sections", []):
                 if s.get("id") == section.id and s.get("lines"):
                     return s["lines"]
         return section.lecture_lines
+
+    def _write_alignment(self, section_id: str, checked: int, matched: int, rows: list):
+        """对齐分落盘(每节最终态;rewrites 由反馈循环补写)。"""
+        try:
+            p = self.output_dir / "alignment.json"
+            data = {}
+            if p.exists():
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    data = {}
+            data[section_id] = {
+                "checked": checked, "matched": matched,
+                "score": round(matched / checked, 3) if checked else 1.0,
+                "rewrites": data.get(section_id, {}).get("rewrites", 0),
+                "rows": rows,
+            }
+            p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as e:
+            print(f"⚠️ alignment.json 写入失败: {e}")
 
     def _semantic_feedback(self, section: Section, video_path: str) -> VideoFeedback:
         """轮 1:讲稿行语义 × 该行时间窗抽帧 的一致性检查(两引擎共用)。"""
@@ -721,40 +794,37 @@ class TeachingVideoAgent:
             content = extract_answer_from_response(response)
 
             has_issues, improvements = False, []
+            rows_for_metrics = []
             try:
                 data = json.loads(extract_json_from_markdown(content))
-                frames = data.get("frames")
+                mlist = data.get("match", data.get("matches", [])) if isinstance(data, dict) else []
+                dlist = data.get("missing", data.get("issues", [])) if isinstance(data, dict) else []
                 anims = getattr(section, "animations", None) or []
-                if frames:  # 结构化契约:逐行 {visual, match, missing}
-                    for k, fr in enumerate(frames):
-                        if k >= len(lines):
-                            break
-                        if not fr.get("match", False):
-                            missing = (fr.get("missing") or "画面无对应元素").strip()
-                            anim = anims[idx[k]] if idx[k] < len(anims) else ""
-                            improvements.append(
-                                f"[SEMANTIC] Problem: 第{idx[k] + 1}行讲稿「{lines[k]}」画面不匹配"
-                                f"(画面仅有:{fr.get('visual', '?')};缺:{missing}); "
-                                f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画"
-                            )
-                            has_issues = True
-                else:  # 旧契约兼容:matches/issues 平行数组
-                    matches = data.get("matches", data.get("match", []))
-                    issues = data.get("issues", [])
-                    for k, ok in enumerate(matches):
-                        if not ok and k < len(lines):
-                            issue = issues[k] if k < len(issues) and issues[k] else "画面未展示该行语义"
-                            anim = anims[idx[k]] if idx[k] < len(anims) else ""
-                            improvements.append(
-                                f"[SEMANTIC] Problem: 第{idx[k] + 1}行讲稿「{lines[k]}」画面不匹配——{issue}; "
-                                f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画"
-                            )
-                            has_issues = True
+                for k, ok in enumerate(mlist):
+                    if k >= len(lines):
+                        break
+                    missing = (dlist[k] if k < len(dlist) and dlist[k] else "").strip()
+                    rows_for_metrics.append({
+                        "i": idx[k], "line": lines[k], "match": bool(ok), "missing": missing,
+                    })
+                    if not ok:
+                        anim = anims[idx[k]] if idx[k] < len(anims) else ""
+                        improvements.append(
+                            f"[SEMANTIC] Problem: 第{idx[k] + 1}行讲稿「{lines[k]}」画面不匹配"
+                            f"(缺:{missing or '画面无对应元素'}); "
+                            f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画"
+                        )
+                        has_issues = True
             except (json.JSONDecodeError, AttributeError, TypeError):
+                rows_for_metrics = []
                 print(f"⚠️ {self.learning_topic} 语义检查 JSON 解析失败,本轮跳过")
 
             print(f"🧠 {self.learning_topic} {section.id} 语义检查: "
                   f"{'发现 ' + str(len(improvements)) + ' 处不匹配' if has_issues else '全部匹配'}")
+            self._last_sem_rows = rows_for_metrics
+            if rows_for_metrics:  # 空结果=解析失败/空响应,不落盘(防虚假满分)
+                self._write_alignment(section.id, len(rows_for_metrics),
+                                      sum(1 for r in rows_for_metrics if r["match"]), rows_for_metrics)
             feedback = VideoFeedback(
                 section_id=section.id, video_path=video_path,
                 has_issues=has_issues, suggested_improvements=improvements,
@@ -860,27 +930,7 @@ class TeachingVideoAgent:
             # MLLM feedback
             if self.use_feedback:
                 try:
-                    for round in range(self.feedback_rounds):
-                        current_video = self.section_videos.get(section_id)
-                        if not current_video:
-                            print(f"❌ {self.learning_topic} {section_id} no video available for MLLM feedback")
-                            return success
-                        try:
-                            feedback = self.get_mllm_feedback(section, current_video, round_number=round + 1)
-
-                            optimization_success = self.optimize_with_feedback(section, feedback)
-                            if optimization_success:
-                                pass
-                            else:
-                                print(
-                                    f"⚠️ {self.learning_topic} {section_id} round {round+1} MLLM feedback optimization failed, using current version"
-                                )
-                        except Exception as e:
-                            print(
-                                f"⚠️ {self.learning_topic} {section_id} round {round+1} MLLM feedback processing exception: {str(e)}"
-                            )
-                            continue
-
+                    self._run_feedback_loops(section, section_id)
                 except Exception as e:
                     print(f"⚠️ {self.learning_topic} {section_id} MLLM feedback processing exception: {str(e)}")
 
@@ -1212,6 +1262,7 @@ def build_and_parse_args():
     parser.add_argument("--regen_section", type=str, default=None, help="regenerate a single section (e.g. section_5) from the case's frozen storyboard")
     parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section")
     parser.add_argument("--engine", choices=["manim", "blender", "remotion"], default="manim", help="rendering engine for section code + render loop")
+    parser.add_argument("--max_semantic_rewrites", type=int, default=2, help="语义不符时的最大重写次数(重写后复检)")
 
     return parser.parse_args()
 
@@ -1294,6 +1345,7 @@ if __name__ == "__main__":
         feedback_rounds=args.feedback_rounds,
         script_file=str(args.script_file) if args.script_file else "",
         engine=args.engine,
+        max_semantic_rewrites=args.max_semantic_rewrites,
     )
 
     run_Code2Video(

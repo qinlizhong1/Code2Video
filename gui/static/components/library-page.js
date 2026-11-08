@@ -11,6 +11,11 @@ const LibraryPage = {
       <div style="margin-top:8px">
         <span v-if="c.final_video" class="tag" style="background:#d7f0e0;color:#256b43">已有成片</span>
         <span v-else class="tag">未配音</span>
+        <span v-if="c.alignment_score !== null && c.alignment_score !== undefined"
+              class="tag" :style="scoreStyle(c.alignment_score)"
+              :title="'对齐分 ' + Math.round(c.alignment_score*100) + '(语义 Critic 逐行判定,重写' + (c.alignment_rewrites||0) + '次)'">
+          对齐 {{ Math.round(c.alignment_score*100) }}{{ c.alignment_score < 0.85 ? ' · 建议逐行审核' : '' }}
+        </span>
         <span class="tag">{{ new Date(c.mtime*1000).toLocaleDateString() }}</span>
       </div>
     </div>
@@ -85,6 +90,11 @@ const LibraryPage = {
       reviewSec.value = s.id;
     }
 
+    function scoreStyle(s) {
+      if (s >= 0.95) return "background:#d7f0e0;color:#256b43";
+      if (s >= 0.85) return "background:#fdf3d0;color:#8a6d1a";
+      return "background:#f8d7d5;color:#8c2f26";
+    }
     function fmtDur(d) { return d ? Math.floor(d / 60) + "分" + Math.round(d % 60) + "秒" : "—"; }
     function rel(p) { const i = p.indexOf("CASES/"); return p.slice(i + 6); }
 
@@ -121,6 +131,6 @@ const LibraryPage = {
 
     onMounted(load);
 
-    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, fmtDur, rel, openDetail, play, reveal, regen };
+    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen };
   },
 };
