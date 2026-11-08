@@ -48,7 +48,7 @@ const TimelineView = {
         <div class="muted" style="font-size:12px">事件轨({{ scene.scene_id }} 逐行时间窗;点击逐句播放)</div>
         <div class="track">
           <div v-for="(w, i) in scene.windows" :key="'w'+i" class="seg evt"
-               :style="{left: pct(w.start_s), width: pct(w.end_s - w.start_s)}"
+               :style="{left: pct(off + w.start_s), width: pct(w.end_s - w.start_s)}"
                :title="'第' + (i+1) + '行 ' + w.start_s + 's–' + w.end_s + 's'"
                @click="playLine(i)">{{ i + 1 }}</div>
         </div>
@@ -110,6 +110,16 @@ const TimelineView = {
       const total = (srt.value.length ? srt.value[srt.value.length - 1].end : scene.value ? scene.value.frame_end / 15 : 60);
       return (sec / total * 100).toFixed(2) + "%";
     }
+    function sectionOffset() {
+      // windows/audio_actual 是节内时间;成片是整部——前序节实测时长累加得全局偏移
+      let off = 0;
+      for (const s of scenes.value) {
+        if (s.scene_id === sel.value) break;
+        off += (s.visual_actual_s || s.frame_end / 15 || 0);
+      }
+      return off;
+    }
+    const off = Vue.computed(sectionOffset);
 
     function drawWave() {
       if (!waveEl.value || !tl.value) return;
@@ -175,17 +185,18 @@ const TimelineView = {
     }
     function playLine(i) {
       if (!videoEl.value) { msg.value = "无成片视频,逐句播放不可用"; return; }
+      const off = sectionOffset();
       const a = (scene.value.audio_actual || [])[i];
       const w = scene.value.windows[i];
-      const start = a ? a.start_s : w.start_s;
-      const end = a ? a.end_s : w.end_s;
+      const start = off + (a ? a.start_s : w.start_s);
+      const end = off + (a ? a.end_s : w.end_s);
       videoEl.value.currentTime = Math.max(0, start - 0.2);
       videoEl.value.play();
       const onT = () => { if (videoEl.value.currentTime >= end) { videoEl.value.pause(); videoEl.value.removeEventListener("timeupdate", onT); } };
       videoEl.value.addEventListener("timeupdate", onT);
     }
 
-    return { tl, sel, scenes, scene, srt, videoSrc, framesEdit, msg, videoEl, waveEl,
+    return { tl, sel, scenes, scene, srt, videoSrc, framesEdit, msg, videoEl, waveEl, off,
              f, statusStyle, pct, saveStoryboard, regenWithInstruction, saveOverride, retime, playLine };
   },
 };
