@@ -16,7 +16,7 @@ from gpt_request import *
 from prompts import *
 from prompts import get_prompt3_code_blender  # 未列入 prompts.__all__ 的显式导入
 from gpt_request import request_vlm_images
-from timeline import merge_scene, scene_entry, load_overrides
+from timeline import merge_scene, scene_entry, load_overrides, save_override
 
 BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
 REMOTION_DIR = Path(__file__).resolve().parent / "remotion"
@@ -1124,7 +1124,6 @@ class TeachingVideoAgent:
         match = [s for s in sections if s.get("id") == section_id]
         if not match:
             raise ValueError(f"{section_id} not found in storyboard")
-
         section = Section(
             id=match[0]["id"],
             title=match[0]["title"],
@@ -1152,6 +1151,56 @@ class TeachingVideoAgent:
                 break
         suffix = f": {video}" if video else ""
         print(f"✅ {section_id} regenerated{suffix}")
+        return video
+
+    def retime_section(self, section_id: str, new_frames: list) -> Path:
+        """免 LLM 快速重渲:改写 LINE_FRAMES 常量→直渲染→时间检查→timeline(manual)→override。"""
+        storyboard_path = self.output_dir / "storyboard.json"
+        if not storyboard_path.exists():
+            raise ValueError(f"storyboard.json not found: {self.output_dir}")
+        sections = json.loads(storyboard_path.read_text(encoding="utf-8"))["sections"]
+        match = [s for s in sections if s.get("id") == section_id]
+        if not match:
+            raise ValueError(f"{section_id} not found in storyboard")
+        lines = match[0].get("lecture_lines", [])
+        if len(new_frames) != len(lines):
+            raise ValueError(f"新帧表行数({len(new_frames)})与讲稿行数({len(lines)})不一致")
+
+        engine = getattr(self.cfg, "engine", "manim")
+        code_file = section_code_file(engine, self.output_dir, section_id)
+        if not code_file.exists():
+            raise ValueError(f"{code_file.name} 不存在,请先重生成")
+        code = code_file.read_text(encoding="utf-8")
+        code_file.write_text(rewrite_line_frames_constant(code, new_frames), encoding="utf-8")
+
+        scene_name = f"{section_id.title().replace('_', '')}Scene"
+        clear_stale_output(self.output_dir, section_id, scene_name)
+        entry = stage_remotion_entry(self.output_dir, section_id) if engine == "remotion" else None
+        cmd, cwd = render_section_cmd(engine, code_file.name, scene_name,
+                                      output_dir=self.output_dir, entry=entry,
+                                      clean=getattr(self.cfg, "clean_mode", True))
+        result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=600)
+        video_patterns = [
+            self.output_dir / "media" / "videos" / code_file.stem / "480p15" / f"{scene_name}.mp4",
+            self.output_dir / "media" / "videos" / "480p15" / f"{scene_name}.mp4",
+        ]
+        video = next((p for p in video_patterns if p.exists()), None)
+        if result.returncode != 0 or not video:
+            raise RuntimeError(f"retime 渲染失败:\n{(result.stderr or result.stdout)[-600:]}")
+
+        self.section_videos[section_id] = str(video)
+        frame_end = sum(new_frames) + round(0.6 * 15)
+        try:
+            r = check_section_timing(video, new_frames)
+            if not r["ok"]:
+                print(f"⏱ {section_id} retime 时间检查未过:{r}")
+        except Exception as e:
+            print(f"⚠️ retime 时间检查异常({e})")
+        merge_scene(self.output_dir / "timeline.json", engine, 15,
+                    scene_entry(section_id, section_id, lines, new_frames, frame_end,
+                                video=str(video), manual=True))
+        save_override(self.output_dir, section_id, new_frames, n_lines=len(lines), note="retime")
+        print(f"✅ {section_id} retimed: {video}")
         return video
 
     def render_section_worker(self, section_data) -> Tuple[str, bool, Optional[str]]:
@@ -1434,7 +1483,9 @@ def build_and_parse_args():
     parser.add_argument("--knowledge_point", type=str, help="if knowledge_file not given, can ignore", default=None)
     parser.add_argument("--script_file", type=str, default=None, help="authoritative narration script JSON; drives outline & storyboard")
     parser.add_argument("--regen_section", type=str, default=None, help="regenerate a single section (e.g. section_5) from the case's frozen storyboard")
-    parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section")
+    parser.add_argument("--retime_section", type=str, default=None, help="re-render one section with new LINE_FRAMES (no LLM); e.g. section_5")
+    parser.add_argument("--line_frames", type=str, default=None, help="comma-separated per-line frames for --retime_section, e.g. 30,40,50")
+    parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section/--retime_section")
     parser.add_argument("--engine", choices=["manim", "blender", "remotion"], default="manim", help="rendering engine for section code + render loop")
     parser.add_argument("--lecture_panel", action="store_true", help="显示左侧讲义栏(默认纯净模式:无讲义栏,动画居中全屏)")
     parser.add_argument("--max_semantic_rewrites", type=int, default=2, help="语义不符时的最大重写次数(重写后复检)")
@@ -1453,6 +1504,35 @@ if __name__ == "__main__":
             args.knowledge_point = json.loads(script_path.read_text(encoding="utf-8"))["topic"]
         print(f"📜 Script-driven mode: {script_path}")
         check_engine(args.engine)
+
+    if args.retime_section:
+        import sys as _sys
+
+        from gpt_request import request_claude_token
+
+        if not args.line_frames:
+            raise SystemExit("--retime_section 需要 --line_frames,如 30,40,50")
+        new_frames = [int(x) for x in args.line_frames.split(",") if x.strip()]
+        _venv_bin = Path(os.path.abspath(_sys.executable)).parent
+        os.environ["PATH"] = f"{_venv_bin}{os.pathsep}{os.environ.get('PATH', '')}"
+
+        case_dir = Path(args.case_dir).resolve() if args.case_dir else None
+        if not case_dir or not case_dir.exists():
+            raise SystemExit(f"case dir not found: {args.case_dir}")
+        cfg = RunConfig(api=request_claude_token, use_feedback=False, use_assets=False,
+                        engine=args.engine, clean_mode=not args.lecture_panel)
+        inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
+        stray_dir = inst.output_dir
+        inst.output_dir = case_dir
+        if stray_dir != case_dir and stray_dir.exists() and not any(stray_dir.iterdir()):
+            stray_dir.rmdir()
+        try:
+            video = inst.retime_section(args.retime_section, new_frames)
+            print(f"✅ retime 完成: {video}")
+        except (ValueError, RuntimeError) as e:
+            print(f"❌ {e}")
+            raise SystemExit(2)
+        raise SystemExit(0)
 
     if args.regen_section:
         import sys as _sys
