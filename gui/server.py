@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -6,6 +7,10 @@ from fastapi.staticfiles import StaticFiles
 GUI_DIR = Path(__file__).resolve().parent
 REPO_ROOT = GUI_DIR.parent
 SRC_DIR = REPO_ROOT / "src"
+
+# GUI 进程按需复用 src 的纯函数模块(如 timeline);append 避免遮蔽 gui 自身模块
+if str(SRC_DIR) not in sys.path:
+    sys.path.append(str(SRC_DIR))
 
 
 def create_app(jobs=None, store_dir: Path = None, cases_root: Path = None) -> FastAPI:

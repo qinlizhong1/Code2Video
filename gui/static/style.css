@@ -71,3 +71,9 @@ video { width: 100%; border-radius: 8px; background: #000; }
 .row { display: flex; gap: 10px; align-items: center; }
 .muted { color: #889; font-size: 12px; }
 .tag { display: inline-block; background: #eef1f7; border-radius: 6px; padding: 1px 8px; font-size: 12px; color: #667; margin-right: 6px; }
+
+.track { position: relative; height: 26px; background: #f1f3f8; border: 1px solid #e2e6ef; border-radius: 5px; margin: 3px 0 10px; overflow: hidden; }
+.seg { position: absolute; top: 3px; bottom: 3px; border-radius: 4px; font-size: 11px; color: #fff; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.seg.sub { background: #7a8291; }
+.seg.evt { background: #4a90e2; cursor: pointer; }
+.seg.evt:hover { background: #2a6ec0; }

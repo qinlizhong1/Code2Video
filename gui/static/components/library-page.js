@@ -73,6 +73,8 @@ const LibraryPage = {
       <div class="row"><b>{{ playing.title }}</b><button style="margin-left:auto" @click="playing=null">关闭</button></div>
       <video :src="'/api/cases-media/' + rel(playing.video)" controls autoplay></video>
     </div>
+
+    <timeline-view v-if="detail" :detail="detail"></timeline-view>
   </div>
 </div>
 `,

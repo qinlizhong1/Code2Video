@@ -35,4 +35,5 @@ app.component("script-editor", ScriptEditor);
 app.component("jobs-page", JobsPage);
 app.component("library-page", LibraryPage);
 app.component("settings-page", SettingsPage);
+app.component("timeline-view", TimelineView);
 app.mount("#app");
