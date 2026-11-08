@@ -141,6 +141,6 @@ const LibraryPage = {
 
     onMounted(load);
 
-    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen };
+    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen, engineOf, engineName, engineStyle };
   },
 };
