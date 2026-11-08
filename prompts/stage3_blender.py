@@ -13,7 +13,20 @@ ctx.finish(OUT, frame_end=150)             # 设 480p15/EEVEE/MP4 并渲染,必�
 """
 
 
-def get_prompt3_code_blender(regenerate_note, section, base_src: str, out_path: str) -> str:
+def get_prompt3_code_blender(regenerate_note, section, base_src: str, out_path: str,
+                               line_frames: list = None, frame_end: int = 150) -> str:
+    if line_frames:
+        acc = 0
+        rows = []
+        for i, f in enumerate(line_frames):
+            rows.append(f"第 {i + 1} 行:第 {acc}-{acc + f} 帧")
+            acc += f
+        budget = "\n".join(rows)
+        timing_rule = f"""4. 时间预算(由该节配音真实时长换算,必须遵守):
+{budget}
+   每行动画严格落在自己的帧区间内;最后调用 ctx.finish(OUT, frame_end={frame_end})。"""
+    else:
+        timing_rule = """4. 时间预算:总长 frame_end=150 帧(10 秒 @15fps),按讲稿行数均分时间窗,块内动画落在自己的窗口里,首块从 frame 10 开始。"""
     return f"""You are an expert Blender 5.x teaching animator.
 Generate a COMPLETE, runnable Blender Python script for one teaching section.
 {regenerate_note}
@@ -35,9 +48,9 @@ Generate a COMPLETE, runnable Blender Python script for one teaching section.
 1. 输出一个完整 Python 文件:先粘贴上面的骨架源码,然后写你的动画代码。
 2. 只允许调用骨架原语;不得 import bpy 之外再调用其它 Blender API、不得新建相机/灯光/修改渲染设置。
 3. 每条讲稿行对应一个动画块;每个块的**第一句**必须是 `ctx.highlight_line(i, frame=该块起始帧)`。
-4. 时间预算:总长 frame_end=150 帧(10 秒 @15fps),按讲稿行数均分时间窗,块内动画落在自己的窗口里,首块从 frame 10 开始。
+{timing_rule}
 5. 动画必须可视化对应讲稿行的语义(箭头=向量、球=点/粒子、cube=对象),不要做与该行无关的装饰动作。
-6. 脚本开头定义 `OUT = "{out_path}"`(相对路径,cwd 为 case 目录),最后一句调用 `ctx.finish(OUT, frame_end=150)`。
+6. 脚本开头定义 `OUT = "{out_path}"`(相对路径,cwd 为 case 目录),最后一句调用 `ctx.finish(OUT, frame_end={frame_end})`。
 7. 只输出代码本身(单个 ```python 代码块),不要解释。
 
 ## 输出结构示例(只示意结构,内容按本节写)
@@ -56,6 +69,6 @@ ctx.label("A", ctx.grid(2, 1))
 ctx.highlight_line(1, frame=80)
 ...
 
-ctx.finish(OUT, frame_end=150)
+ctx.finish(OUT, frame_end={frame_end})
 ```
 """

@@ -1,0 +1,76 @@
+API_DOC = """可用 API(必须从 "./skeleton" import,禁止内联其源码、禁止调用其它 Remotion 底层 API):
+import { Teach, useTeach, Arrow, Axes2d, Square, Circle, Label } from "./skeleton";
+
+const t = useTeach(LINES.length)
+  → t.frame 当前帧(0..149) | t.total 总帧数 150
+  → t.active 当前讲稿行号(自动高亮,不要手动管理)
+  → t.win(i) 第 i 行(0 起)时间窗 [f0, f1]
+  → t.lerp(frame, [f0, f1], [a, b]) 帧区间线性映射(自动 clamp,动画值全靠它)
+  → t.grid(col, row) 动画区网格坐标 → [x, y](col/row 为 0 起整数)
+
+组件(SVG 坐标系,x 右 y 下,画布 854×480,动画区原点约在 (420, 380)):
+<Teach title lines>{...原语}</Teach>   外框:左侧讲义栏(自动高亮当前行)+SVG 画布
+<Arrow x1 y1 x2 y2 color opacity/>     箭头(向量)
+<Axes2d x y size color/>               平面坐标轴(默认原点在动画区)
+<Square x y size color opacity/>       方块(中心定位)
+<Circle x y r color opacity/>          圆(中心定位)
+<Label x y text color fontSize opacity/> 文本标签(支持中文)
+"""
+
+
+def get_prompt3_code_remotion(regenerate_note, section, scene_id: str,
+                               line_frames: list = None, frame_end: int = 150) -> str:
+    if line_frames:
+        budget = f"const LINE_FRAMES = {line_frames};  // 逐行帧数(由配音真实时长换算,必须照抄,勿改)"
+        teach_usage = "useTeach(LINE_FRAMES)  // 逐行预算模式,t.win(i) 即该行真实语音窗口"
+    else:
+        budget = "const LINE_FRAMES = LINES.length;  // 简单模式(均分)"
+        teach_usage = "useTeach(LINE_FRAMES)"
+    return f"""You are an expert Remotion teaching animator (React + TypeScript).
+Generate ONE self-contained entry file for a teaching section.
+{regenerate_note}
+
+## {API_DOC}
+
+## 本节内容
+- Section id: {section.id}(Composition id 必须是 "{scene_id}")
+- Title: {section.title}
+- Lecture Lines: {section.lecture_lines}
+- Animation Description: {'; '.join(section.animations)}
+
+## 硬性规则
+1. 输出完整 .tsx 文件:顶部 `import React from "react"; import {{ Composition, registerRoot }} from "remotion";` 再 import 骨架 API,末尾 registerRoot。
+2. Composition:id="{scene_id}"、width=854、height=480、fps=15、durationInFrames={frame_end}(由配音时长换算,照写不得改动)。
+3. 每条讲稿行对应一段动画,全部动画值用 `t.lerp(t.frame, t.win(i), ...)` 计算(纯函数,禁止 useState/useEffect/setTimeout)。
+4. 动画必须可视化对应讲稿行语义(向量→Arrow、对象→Square/Circle、文字说明→Label),并与该行时间窗对齐。
+5. 只输出一个 ```tsx 代码块,不要解释。
+
+## 结构示例
+```tsx
+import React from "react";
+import {{ Composition, registerRoot }} from "remotion";
+import {{ Teach, useTeach, Arrow, Axes2d, Label }} from "./skeleton";
+
+const LINES = ["<第1行>", "<第2行>"];
+{budget}
+
+const {scene_id} = () => {{
+  // {teach_usage}
+  const t = useTeach(LINE_FRAMES);
+  const [x0, y0] = t.grid(0, 0);
+  const [a0, a1] = t.win(0);
+  const grow = t.lerp(t.frame, [a0, a1 - 2], [0, 1]);
+  return (
+    <Teach title="{section.title}" lines={{LINES}}>
+      <Axes2d />
+      <Arrow x1={{x0}} y1={{y0}} x2={{x0 + 150 * grow}} y2={{y0}} color="#4a90e2" />
+      <Label x={{x0}} y={{y0 + 24}} text="示例" />
+    </Teach>
+  );
+}};
+
+registerRoot(() => (
+  <Composition id="{scene_id}" component={{{{scene_id}}}}" width={{854}} height={{480}} fps={{15}} durationInFrames={{150}} />
+));
+```
+"""
