@@ -61,12 +61,14 @@ def test_semantic_mismatch_triggers_rewrite(monkeypatch, tmp_path):
 
     sec = Section(id="section_1", title="t",
                   lecture_lines=["向量 A 沿 x 轴", "A+B 是对角线"],
-                  animations=["a1", "a2"])
+                  animations=["Animation step 1: 蓝箭头沿x轴", "Animation step 2: 红箭头指向终点"])
     fb = inst.get_mllm_feedback(sec, "/tmp/v.mp4", round_number=1)
 
     assert "向量 A 沿 x 轴" in captured["prompt"]
     assert fb.has_issues is True
     assert any("A+B 是对角线" in s and "SEMANTIC" in s for s in fb.suggested_improvements)
+    # 结构化:建议须携带该行动画描述原文
+    assert any("红箭头指向终点" in s for s in fb.suggested_improvements)
 
 
 def test_sampling_aligns_lines_with_frames(monkeypatch, tmp_path):
@@ -98,3 +100,9 @@ def test_sampling_aligns_lines_with_frames(monkeypatch, tmp_path):
     assert len(body_lines) == 5, f"prompt 应只含 5 行采样,实际 {len(body_lines)}"
     assert captured["n_images"] == 5
     assert fb.has_issues is False
+
+
+def test_semantic_prompt_requires_element_inventory():
+    p = get_prompt4_semantic(["向量 A 沿 x 轴"])
+    assert "元素" in p and ("先列出" in p or "清单" in p)   # 先列画面元素再判 match
+    assert "missing" in p                                    # 指出讲稿提到但画面缺失的概念

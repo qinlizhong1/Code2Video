@@ -723,16 +723,33 @@ class TeachingVideoAgent:
             has_issues, improvements = False, []
             try:
                 data = json.loads(extract_json_from_markdown(content))
-                matches = data.get("matches", data.get("match", []))
-                issues = data.get("issues", [])
-                for k, ok in enumerate(matches):
-                    if not ok and k < len(lines):
-                        issue = issues[k] if k < len(issues) and issues[k] else "画面未展示该行语义"
-                        improvements.append(
-                            f"[SEMANTIC] Problem: 第{idx[k] + 1}行讲稿「{lines[k]}」画面不匹配——{issue}; "
-                            f"Solution: 按该行讲稿语义重写这一段动画"
-                        )
-                        has_issues = True
+                frames = data.get("frames")
+                anims = getattr(section, "animations", None) or []
+                if frames:  # 结构化契约:逐行 {visual, match, missing}
+                    for k, fr in enumerate(frames):
+                        if k >= len(lines):
+                            break
+                        if not fr.get("match", False):
+                            missing = (fr.get("missing") or "画面无对应元素").strip()
+                            anim = anims[idx[k]] if idx[k] < len(anims) else ""
+                            improvements.append(
+                                f"[SEMANTIC] Problem: 第{idx[k] + 1}行讲稿「{lines[k]}」画面不匹配"
+                                f"(画面仅有:{fr.get('visual', '?')};缺:{missing}); "
+                                f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画"
+                            )
+                            has_issues = True
+                else:  # 旧契约兼容:matches/issues 平行数组
+                    matches = data.get("matches", data.get("match", []))
+                    issues = data.get("issues", [])
+                    for k, ok in enumerate(matches):
+                        if not ok and k < len(lines):
+                            issue = issues[k] if k < len(issues) and issues[k] else "画面未展示该行语义"
+                            anim = anims[idx[k]] if idx[k] < len(anims) else ""
+                            improvements.append(
+                                f"[SEMANTIC] Problem: 第{idx[k] + 1}行讲稿「{lines[k]}」画面不匹配——{issue}; "
+                                f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画"
+                            )
+                            has_issues = True
             except (json.JSONDecodeError, AttributeError, TypeError):
                 print(f"⚠️ {self.learning_topic} 语义检查 JSON 解析失败,本轮跳过")
 

@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 
@@ -140,3 +141,21 @@ def test_pipeline_cmd_engine_flag(client):
     client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "P2", "feedback": False})
     cmd2 = client.app.state.fake.calls[1]["cmd"]
     assert "--engine" not in cmd2
+
+
+def test_review_frames_endpoint(client, tmp_path):
+    # 造真小视频(2s)替换假 mp4
+    video = tmp_path / "CASES" / "P1_CLAUDE" / "0-主题" / "media" / "videos" / "section_1" / "480p15" / "Section1Scene.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x180:rate=10",
+                    "-pix_fmt", "yuv420p", str(video)], check=True)
+    (tmp_path / "CASES" / "P1_CLAUDE" / "0-主题" / "narration_script.json").write_text(
+        '{"topic": "T", "sections": [{"id": "section_1", "title": "t", "lines": ["行一", "行二"]}]}', encoding="utf-8")
+
+    r = client.get("/api/cases/review", params={"path": str(tmp_path / "CASES" / "P1_CLAUDE" / "0-主题"), "section": "section_1"})
+    assert r.status_code == 200
+    rows = r.json()["rows"]
+    assert len(rows) == 2
+    assert rows[0]["line"] == "行一" and abs(rows[0]["t"] - 0.5) < 0.1
+    for row in rows:
+        p = tmp_path / "CASES" / row["frame_rel"]
+        assert p.exists() and p.stat().st_size > 1000

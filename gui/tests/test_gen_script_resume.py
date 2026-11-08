@@ -63,3 +63,10 @@ def test_output_dir_created_if_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["gen_script.py", "主题", "-o", str(out), "--sections", "1"])
     gen_script.main()
     assert out.exists()
+
+
+def test_batch_prompt_requires_visualizable_lines():
+    p = gen_script.BATCH_PROMPT
+    assert "视觉事件" in p           # 每行=可画出的视觉事件
+    assert "主体" in p and "动作" in p  # 主体+动作要素
+    assert "抽象" in p                # 禁纯抽象句

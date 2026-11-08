@@ -71,6 +71,57 @@ def list_cases(cases_root: Path) -> list:
     return items
 
 
+def _section_lines(case: Path, section_id: str) -> list:
+    """审核/语义用行文本:讲稿优先,退 storyboard 要点。"""
+    ns = case / "narration_script.json"
+    if ns.exists():
+        for sec in json.loads(ns.read_text(encoding="utf-8"))["sections"]:
+            if sec["id"] == section_id:
+                return sec.get("lines", [])
+    sb = case / "storyboard.json"
+    if sb.exists():
+        for sec in json.loads(sb.read_text(encoding="utf-8"))["sections"]:
+            if sec["id"] == section_id:
+                return sec.get("lecture_lines", [])
+    return []
+
+
+def extract_review_frames(case: Path, section_id: str) -> list:
+    """逐行中点抽帧(人工审核用,全量行,不受 VLM 5 图限制)。"""
+    import cv2
+
+    case = Path(case)
+    lines = _section_lines(case, section_id)
+    video = _find_section_video(case, section_id)
+    if not lines or not video:
+        return []
+    duration = _ffprobe_duration(video) or 1.0
+    out_dir = case / "review" / section_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 15
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+    rel_root = case.parent.parent.name  # CASES
+    rows = []
+    for i, line in enumerate(lines):
+        t = (i + 0.5) * duration / len(lines)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, min(int(t * fps), total - 1))
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        p = out_dir / f"frame_{i}.png"
+        cv2.imwrite(str(p), frame)
+        rows.append({
+            "i": i,
+            "line": line,
+            "t": round(t, 2),
+            "frame_rel": f"{case.parent.name}/{case.name}/review/{section_id}/frame_{i}.png",
+        })
+    cap.release()
+    return rows
+
+
 def case_detail(case: Path) -> dict:
     case = Path(case)
     storyboard = json.loads((case / "storyboard.json").read_text(encoding="utf-8"))

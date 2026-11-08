@@ -43,7 +43,21 @@ const LibraryPage = {
         </div>
         <button v-if="s.video" @click="play(s)">▶ 播放</button>
         <button @click="regen(s)">重生成</button>
+        <button v-if="s.video" @click="review(s)">🔍 逐行审核</button>
         <span v-if="regenJob===s.id" class="muted">重生成中…</span>
+      </div>
+      <div v-if="reviewSec===s.id" class="card" style="margin:6px 0 10px;background:#f8f9fc">
+        <div class="row" style="margin-bottom:8px">
+          <b>逐行对照</b><span class="muted">讲稿行 × 该行时间点画面;不符可点上方「重生成」</span>
+          <button style="margin-left:auto" @click="reviewSec=null">收起</button>
+        </div>
+        <div v-for="r in reviewRows" :key="r.i" class="row" style="align-items:flex-start;padding:6px 0;border-bottom:1px dashed #e3e6ee">
+          <img :src="'/api/cases-media/' + r.frame_rel" style="width:214px;border-radius:6px;border:1px solid #ccd">
+          <div style="flex:1">
+            <div class="muted">第 {{ r.i + 1 }} 行 · {{ r.t }}s</div>
+            <div style="margin-top:4px">{{ r.line }}</div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -59,6 +73,17 @@ const LibraryPage = {
     const detail = ref(null);
     const playing = ref(null);
     const regenJob = ref("");
+    const reviewSec = ref("");
+    const reviewRows = ref([]);
+    async function review(s) {
+      if (reviewSec.value === s.id) { reviewSec.value = ""; return; }
+      const relPath = detail.value.path;
+      const i = relPath.indexOf("CASES/");
+      const r = await fetch(`/api/cases/review?path=${encodeURIComponent(relPath)}&section=${s.id}`);
+      if (!r.ok) { alert("抽帧失败(该节可能无视频)"); return; }
+      reviewRows.value = (await r.json()).rows;
+      reviewSec.value = s.id;
+    }
 
     function fmtDur(d) { return d ? Math.floor(d / 60) + "分" + Math.round(d % 60) + "秒" : "—"; }
     function rel(p) { const i = p.indexOf("CASES/"); return p.slice(i + 6); }
@@ -96,6 +121,6 @@ const LibraryPage = {
 
     onMounted(load);
 
-    return { cases, detail, playing, regenJob, fmtDur, rel, openDetail, play, reveal, regen };
+    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, fmtDur, rel, openDetail, play, reveal, regen };
   },
 };

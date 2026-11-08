@@ -40,6 +40,19 @@ def get_case_detail(request: Request, path: str):
     return cases_mod.case_detail(p)
 
 
+@router.get("/cases/review")
+def get_review_frames(request: Request, path: str, section: str):
+    p = Path(path).resolve()
+    if not p.is_relative_to(_root(request).resolve()):
+        raise HTTPException(status_code=403, detail="路径越界")
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="case 不存在")
+    rows = cases_mod.extract_review_frames(p, section)
+    if not rows:
+        raise HTTPException(status_code=404, detail=f"未找到 {section} 的视频或讲稿行")
+    return {"section": section, "rows": rows}
+
+
 @router.get("/cases-media/{rel_path:path}")
 def get_media(rel_path: str, request: Request):
     return FileResponse(_resolve_media(request, rel_path))
