@@ -16,7 +16,7 @@ from gpt_request import *
 from prompts import *
 from prompts import get_prompt3_code_blender  # 未列入 prompts.__all__ 的显式导入
 from gpt_request import request_vlm_images
-from timeline import merge_scene, scene_entry
+from timeline import merge_scene, scene_entry, load_overrides
 
 BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
 REMOTION_DIR = Path(__file__).resolve().parent / "remotion"
@@ -627,10 +627,12 @@ class TeachingVideoAgent:
                     base_class=manim_base_source(clean), clean_mode=clean,
                     line_frames=line_frames, frame_end=frame_end,
                 )
-            self.section_timelines[section.id] = {
-                "lines": self._section_narration_lines(section) or list(section.lecture_lines),
-                "line_frames": line_frames, "frame_end": frame_end, "fps": 15,
-            }
+            # manual 命中时 line_frames 不被 TTS 结果覆盖(override 为渲染权威)
+            d = dict(self.section_timelines.get(section.id) or {})
+            d.update({"lines": self._section_narration_lines(section) or list(section.lecture_lines),
+                      "frame_end": frame_end, "fps": 15})
+            d.setdefault("line_frames", line_frames)
+            self.section_timelines[section.id] = d
 
         response = self._request_api_and_track_tokens(code_gen_prompt, max_tokens=self.max_code_token_length)
         if response is None:
@@ -834,9 +836,19 @@ class TeachingVideoAgent:
         return section.lecture_lines
 
     def section_timing(self, section: Section) -> tuple[list | None, int]:
-        """TTS 预合成换算逐行帧预算(三引擎统一);行数错位/失败回退 (None, 150)。"""
+        """逐行帧预算(三引擎统一);优先人工 override,回退 TTS 实测,再回退固定 150。"""
+        lines = self._section_narration_lines(section)
+        ov_dir = getattr(self, "output_dir", None)
+        ov = load_overrides(ov_dir).get(section.id) if ov_dir else None
+        if ov and len(ov.get("line_frames") or []) == len(lines) == len(section.lecture_lines):
+            frames = [int(f) for f in ov["line_frames"]]
+            print(f"🎛 {section.id} 采用人工 override 帧表 {frames}")
+            self.section_timelines[section.id] = {
+                "lines": lines, "line_frames": frames,
+                "frame_end": sum(frames) + round(0.6 * 15), "fps": 15, "manual": True,
+            }
+            return frames, sum(frames) + round(0.6 * 15)
         try:
-            lines = self._section_narration_lines(section)
             if len(lines) != len(section.lecture_lines):
                 print(f"⚠️ {section.id} 讲稿行数({len(lines)})与 storyboard({len(section.lecture_lines)})不一致,回退固定 150 帧")
                 return None, 150

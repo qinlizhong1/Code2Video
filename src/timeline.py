@@ -12,7 +12,7 @@ RESOLUTION = "854x480"
 
 
 def scene_entry(scene_id: str, title: str, lines: list, line_frames: list,
-                frame_end: int, video: str | None = None) -> dict:
+                frame_end: int, video: str | None = None, manual: bool = False) -> dict:
     fps_hint = 15  # 仅用于 windows 的秒换算展示;权威 fps 在 timeline 顶层
     acc = 0
     windows = []
@@ -25,7 +25,7 @@ def scene_entry(scene_id: str, title: str, lines: list, line_frames: list,
     return {
         "scene_id": scene_id, "title": title, "lines": list(lines),
         "line_frames": list(line_frames), "frame_end": frame_end,
-        "windows": windows, "video": video,
+        "windows": windows, "video": video, "manual": manual,
     }
 
 
@@ -89,3 +89,49 @@ def merge_scene(timeline_path: Path, engine: str, fps: int, scene: dict) -> None
     if violations:
         raise RuntimeError("timeline 校验失败: " + "; ".join(violations))
     timeline_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_overrides(case_dir) -> dict:
+    p = Path(case_dir) / "timeline_overrides.json"
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def save_override(case_dir, section_id: str, line_frames: list, n_lines: int, note: str = "") -> None:
+    """人工时间调整层:独立文件,regen/retime 不清;行数不符拒绝。"""
+    if len(line_frames) != n_lines:
+        raise ValueError(f"override 行数({len(line_frames)})与讲稿行数({n_lines})不一致")
+    p = Path(case_dir) / "timeline_overrides.json"
+    data = load_overrides(case_dir)
+    data[section_id] = {"line_frames": [int(f) for f in line_frames], "note": note}
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def record_audio_actual(timeline_path, scene_id: str, per_line: list, final_s: float,
+                        words: list | None = None) -> bool:
+    """配音后回写语音实测(per_line=[(start_s,end_s)] 全片/全节坐标)与成片时长。"""
+    timeline_path = Path(timeline_path)
+    if not timeline_path.exists():
+        return False
+    try:
+        data = json.loads(timeline_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return False
+    for s in data.get("scenes", []):
+        if s.get("scene_id") == scene_id:
+            s["audio_actual"] = [
+                {"start_s": round(a, 2), "end_s": round(b, 2), "dur_s": round(b - a, 2)}
+                for a, b in per_line
+            ]
+            s["visual_actual_s"] = round(float(final_s), 2)
+            if words is not None:
+                s["words"] = words
+            timeline_path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                                     encoding="utf-8")
+            return True
+    return False
