@@ -9,6 +9,7 @@ ctx.label(text, pos, size=0.32)            # 普通文本标签
 ctx.highlight_line(i, frame)               # 讲义第 i 行(0 起)在该帧变高亮,其余恢复白色
 ctx.animate_move(obj, to, f0, f1)          # 位置关键帧(f0 用当前位姿为起点)
 ctx.animate_scale(obj, f0, f1, s0=0.01, s1=1.0)
+ctx.camera_move((x, z), f0, f1, zoom=None) # 镜头移动/变焦(用了它自适应取景即失效)
 ctx.finish(OUT, frame_end=150)             # 设 480p15/EEVEE/MP4 并渲染,必须最后调用
 """
 

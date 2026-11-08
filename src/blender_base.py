@@ -63,6 +63,7 @@ class SceneCtx:
         self.lines = []
         self.line_mats = []
         self._fit_pts = []  # 取景点(x,z):对象初始位 + 动画目标位,供纯净模式自适应取景
+        self._camera_authored = False  # 显式镜头原语使用后 autofit 让位
         self._setup_camera_lights()
         self._setup_panel(title, lines)
 
@@ -92,7 +93,7 @@ class SceneCtx:
 
     def _autofit_camera(self):
         """纯净模式:按内容包围盒居中取景(LLM 用格区间不可控,固定原点无法保证居中)。"""
-        if PANEL_ON or not self._fit_pts:
+        if PANEL_ON or self._camera_authored or not self._fit_pts:
             return
         xs = [p[0] for p in self._fit_pts]
         zs = [p[1] for p in self._fit_pts]
@@ -226,6 +227,17 @@ class SceneCtx:
         obj.keyframe_insert("scale", frame=f0)
         obj.scale = (s1, s1, s1)
         obj.keyframe_insert("scale", frame=f1)
+
+    def camera_move(self, to, f0, f1, zoom=None):
+        """镜头移动(可选变焦)。to=(x,z);使用后禁用自适应取景(autofit)。"""
+        self._camera_authored = True
+        self.cam_ob.keyframe_insert("location", frame=f0)
+        self.cam_ob.location.x, self.cam_ob.location.z = to[0], to[-1]
+        self.cam_ob.keyframe_insert("location", frame=f1)
+        if zoom is not None:
+            self.cam.keyframe_insert("ortho_scale", frame=f0)
+            self.cam.ortho_scale = zoom
+            self.cam.keyframe_insert("ortho_scale", frame=f1)
 
     # -- 输出 ---------------------------------------------------------
 
