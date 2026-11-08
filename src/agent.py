@@ -16,6 +16,7 @@ from gpt_request import *
 from prompts import *
 from prompts import get_prompt3_code_blender  # 未列入 prompts.__all__ 的显式导入
 from gpt_request import request_vlm_images
+from timeline import merge_scene, scene_entry
 
 BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
 REMOTION_DIR = Path(__file__).resolve().parent / "remotion"
@@ -641,6 +642,7 @@ class TeachingVideoAgent:
                     for video_path in video_patterns:
                         if video_path.exists():
                             self.section_videos[section_id] = str(video_path)
+                            self._record_timeline(section_id, video_path)
                             print(f"✅ {self.learning_topic} {section_id} finished")
                             return True
 
@@ -795,6 +797,20 @@ class TeachingVideoAgent:
             print(f"⚠️ TTS 预合成失败({e}),回退固定 150 帧")
             return None, 150
 
+    def _record_timeline(self, section_id: str, video_path) -> None:
+        """渲染成功即合并进 case/timeline.json(仅真实帧预算的 scene 入册)。"""
+        timing = self.section_timelines.get(section_id)
+        if not (timing and timing.get("line_frames")):
+            print(f"⚠️ {section_id} 无帧预算(回退模式),跳过 timeline 记录")
+            return
+        try:
+            merge_scene(self.output_dir / "timeline.json", getattr(self.cfg, "engine", "manim"),
+                        timing["fps"],
+                        scene_entry(section_id, section_id, timing["lines"], timing["line_frames"],
+                                    timing["frame_end"], video=str(video_path)))
+        except Exception as e:
+            print(f"⚠️ timeline.json 写入失败({e})")
+
     def _write_alignment(self, section_id: str, checked: int, matched: int, rows: list):
         """对齐分落盘(每节最终态;rewrites 由反馈循环补写)。"""
         try:
@@ -942,6 +958,16 @@ class TeachingVideoAgent:
 
     def render_section(self, section: Section) -> bool:
         section_id = section.id
+
+        # 缓存命中时 generate_section_code 早退不会填 section_timelines,此处兜底
+        if section_id not in self.section_timelines:
+            try:
+                line_frames, frame_end = self.section_timing(section)
+                self.section_timelines[section_id] = {
+                    "lines": self._section_narration_lines(section) or list(section.lecture_lines),
+                    "line_frames": line_frames, "frame_end": frame_end, "fps": 15}
+            except Exception:
+                pass
 
         try:
             success = False
