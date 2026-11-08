@@ -14,6 +14,7 @@ const JobsPage = {
       <select v-model="form.engine">
         <option value="manim">Manim(2D 数学)</option>
         <option value="blender">Blender(3D)</option>
+        <option value="remotion">Remotion(图文排版)</option>
       </select>
       <span>输出前缀:</span>
       <input v-model="form.prefix" placeholder="如 V1">
