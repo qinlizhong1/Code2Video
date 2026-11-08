@@ -21,6 +21,10 @@ def get_prompt3_code(regenerate_note, section, base_class, clean_mode=True,
   Track cumulative time in comments; after the LAST line's animations, end with a final
   self.wait(<remaining seconds>) so the scene duration EQUALS the total exactly — never end early.
   The FIRST line's animation must start at 0.0s (no leading wait).
+  CONSTANT CONTRACT(常量契约,逐字照抄到代码顶部): `LINE_FRAMES = {line_frames}` and
+  `FRAME_END = {frame_end}` and `FPS = 15`. Derive every window time from these constants
+  by expression, e.g. line i starts at `sum(LINE_FRAMES[:i]) / FPS` — NEVER hardcode the
+  numbers as literals elsewhere.
 """ if line_frames else ""
     else:
         timing_rule = ""

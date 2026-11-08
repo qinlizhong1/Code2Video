@@ -119,6 +119,24 @@ from scope_refine import *
 from external_assets import process_storyboard_with_assets
 
 
+def code_has_line_frames_constant(code: str, line_frames: list) -> bool:
+    """生成代码是否逐字含 LINE_FRAMES 常量(值与预算一致,容忍空格)。"""
+    pat = r"LINE_FRAMES\s*=\s*\[" + r"\s*,\s*".join(str(int(f)) for f in line_frames) + r"\s*\]"
+    return re.search(pat, code) is not None
+
+
+def rewrite_line_frames_constant(code: str, new_frames: list) -> str:
+    """retime 用:改写 LINE_FRAMES(及 FRAME_END / tsx durationInFrames),其余不动。"""
+    if not re.search(r"LINE_FRAMES\s*=", code):
+        raise ValueError("代码缺少 LINE_FRAMES 常量契约,请改用重生成")
+    frame_end = sum(new_frames) + round(0.6 * 15)
+    new_list = "[" + ", ".join(str(int(f)) for f in new_frames) + "]"
+    code = re.sub(r"LINE_FRAMES\s*=\s*\[[^\]]*\]", f"LINE_FRAMES = {new_list}", code)
+    code = re.sub(r"FRAME_END\s*=\s*\d+", f"FRAME_END = {frame_end}", code)
+    code = re.sub(r"durationInFrames=\{\d+\}", f"durationInFrames={{{frame_end}}}", code)
+    return code
+
+
 def check_section_timing(video_path, line_frames: list, fps: int = 15) -> dict:
     """确定性时间检查(不进 VLM):
     - 时长:ffprobe 实测 vs sum(line_frames)/fps,偏差 > max(2s, 15%) 判失败;
@@ -652,6 +670,12 @@ class TeachingVideoAgent:
             code = code.split("```python")[1].split("```")[0].strip()
         elif "```" in code:
             code = code.split("```")[1].split("```")[0].strip()
+
+        # 常量契约守卫:manim/blender 有帧预算时代码必须含 LINE_FRAMES 常量(供 retime)
+        if line_frames and engine in ("manim", "blender") \
+                and not code_has_line_frames_constant(code, line_frames):
+            print(f"⚠️ {section.id} 生成代码缺少 LINE_FRAMES 常量契约,本次作废等待重试")
+            return ""
 
         # Replace base class(仅 manim:blender 内联骨架,remotion import 骨架)
         if engine == "manim":

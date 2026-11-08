@@ -28,7 +28,10 @@ def get_prompt3_code_blender(regenerate_note, section, base_src: str, out_path: 
         budget = "\n".join(rows)
         timing_rule = f"""4. 时间预算(由该节配音真实时长换算,必须遵守):
 {budget}
-   每行动画严格落在自己的帧区间内;最后调用 ctx.finish(OUT, frame_end={frame_end})。"""
+   每行动画严格落在自己的帧区间内。常量契约(逐字照抄到脚本顶部, OUT 定义之前):
+   `LINE_FRAMES = {line_frames}` 与 `FRAME_END = {frame_end}`;各动画块的起止帧用累加变量
+   从 LINE_FRAMES 推导(如 acc += LINE_FRAMES[i] 后使用 acc),禁止在别处硬编码帧数字面量;
+   最后调用 ctx.finish(OUT, frame_end=FRAME_END)。"""
     else:
         timing_rule = """4. 时间预算:总长 frame_end=150 帧(10 秒 @15fps),按讲稿行数均分时间窗,块内动画落在自己的窗口里,首块从 frame 10 开始。"""
     return f"""You are an expert Blender 5.x teaching animator.
