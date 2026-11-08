@@ -52,7 +52,7 @@ def test_postprocess_uses_shared_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(pp, "tts_line", _boom)
     work = tmp_path / "work"
     work.mkdir()
-    wav, timeline, total_ms = pp.build_section_audio(["测试行"], work, "zh-CN-XiaoxiaoNeural", cache_dir=cache_dir)
+    wav, timeline, total_ms, _words = pp.build_section_audio(["测试行"], work, "zh-CN-XiaoxiaoNeural", cache_dir=cache_dir)
     assert wav.exists()
     assert total_ms > 0
     assert timeline == [(0, total_ms)]

@@ -18,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from timeline import record_audio_actual
+
 GAP_MS = 350
 SUB_LINGER_S = 0.3
 
@@ -60,30 +62,92 @@ def tts_line_cached(text: str, out_path: Path, voice: str, cache_dir: Path = Non
 
 def trim_silence(seg, silence_thresh=-40, margin_ms=80):
     """edge-tts mp3s carry ~0.2s head / ~0.5s tail silence; measure speech only."""
+    return trim_silence_timed(seg, silence_thresh, margin_ms)[0]
+
+
+def trim_silence_timed(seg, silence_thresh=-40, margin_ms=80):
+    """同 trim_silence,但额外返回头部裁剪毫秒数(词级时间戳补偿用)。"""
     from pydub.silence import detect_leading_silence
 
     start = max(0, detect_leading_silence(seg, silence_threshold=silence_thresh) - margin_ms)
     end = max(0, detect_leading_silence(seg.reverse(), silence_threshold=silence_thresh) - margin_ms)
     trimmed = seg[start:len(seg) - end] if (start + end) < len(seg) else seg
-    return trimmed
+    return trimmed, start
+
+
+def compensate_words(words: list, head_ms: float) -> list:
+    """把 edge-tts 词边界(相对合成起点)平移到裁剪后的语音时间轴。"""
+    shift = head_ms / 1000.0
+    return [{"t": w["t"], "s": max(0.0, round(w["s"] - shift, 3)),
+             "e": max(0.0, round(w["e"] - shift, 3))} for w in words]
+
+
+def tts_line_words(text: str, voice: str, out_path: Path, cache_dir: Path = None) -> list:
+    """合成一行并返回词级时间戳 [{"t","s","e"}](相对合成起点,未做裁剪补偿)。
+
+    与 tts_line_cached 共用 mp3 键;词表缓存为同键 .words.json。
+    """
+    key = _cache_key(text, voice)
+    words_path = Path(cache_dir) / f"{key}.words.json" if cache_dir else None
+
+    def _cached():
+        if cache_dir is None:
+            return None
+        mp3 = Path(cache_dir) / f"{key}.mp3"
+        if mp3.exists() and words_path.exists():
+            shutil.copyfile(mp3, out_path)
+            return json.loads(words_path.read_text(encoding="utf-8"))
+        if mp3.exists():
+            # 老缓存只有音频:命中音频不重合成,词级降级为空(可选增强)
+            shutil.copyfile(mp3, out_path)
+            return []
+        return None
+
+    hit = _cached()
+    if hit is not None:
+        return hit
+
+    async def _synth():
+        import edge_tts
+        # 7.3.1 默认 SentenceBoundary;词级必须显式开。chunk 为 dict,
+        # WordBoundary 的 offset/duration 单位是 100ns。
+        words, buf = [], bytearray()
+        async for chunk in edge_tts.Communicate(text, voice, boundary="WordBoundary").stream():
+            if chunk["type"] == "audio":
+                buf.extend(chunk["data"])
+            elif chunk["type"] == "WordBoundary":
+                words.append({"t": chunk["text"],
+                              "s": round(chunk["offset"] / 1e7, 3),
+                              "e": round((chunk["offset"] + chunk["duration"]) / 1e7, 3)})
+        Path(out_path).write_bytes(bytes(buf))
+        return words
+
+    words = asyncio.run(_synth())
+    if cache_dir is not None:
+        Path(cache_dir).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(out_path, Path(cache_dir) / f"{key}.mp3")
+        words_path.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
+    return words
 
 
 def build_section_audio(lines, work_dir: Path, voice: str, cache_dir: Path = None):
     """Synthesize lines, trim silence, join with gaps.
 
-    Returns (wav_path, [(start_ms, speech_ms) per line], total_ms).
+    Returns (wav_path, [(start_ms, speech_ms) per line], total_ms, words_per_line).
     """
     from pydub import AudioSegment
 
     parts = []
     timeline = []
+    words_all = []
     cursor = 0
     silence = AudioSegment.silent(duration=GAP_MS)
     for i, line in enumerate(lines):
         mp3 = work_dir / f"line_{i}.mp3"
-        tts_line_cached(line, mp3, voice, cache_dir=cache_dir)
-        seg = trim_silence(AudioSegment.from_file(str(mp3)))
+        raw_words = tts_line_words(line, voice, mp3, cache_dir=cache_dir)
+        seg, head_ms = trim_silence_timed(AudioSegment.from_file(str(mp3)))
         timeline.append((cursor, len(seg)))
+        words_all.append(compensate_words(raw_words, head_ms))
         parts.append(seg)
         cursor += len(seg)
         if i < len(lines) - 1:
@@ -92,7 +156,7 @@ def build_section_audio(lines, work_dir: Path, voice: str, cache_dir: Path = Non
     audio = sum(parts[1:], parts[0]) if parts else AudioSegment.silent(duration=0)
     wav = work_dir / "narration.wav"
     audio.export(str(wav), format="wav")
-    return wav, timeline, len(audio)
+    return wav, timeline, len(audio), words_all
 
 
 def find_section_video(case_dir: Path, section_id: str) -> Path:
@@ -105,7 +169,7 @@ def find_section_video(case_dir: Path, section_id: str) -> Path:
 
 
 def process_section(case_dir: Path, section: dict, lines: list, voice: str, work_root: Path, cache_dir: Path = None):
-    """Returns (voiced_mp4_path, srt_entries, final_duration_s)."""
+    """Returns (voiced_mp4_path, srt_entries, final_duration_s, words_per_line)."""
     from pydub import AudioSegment
 
     sid = section["id"]
@@ -113,7 +177,7 @@ def process_section(case_dir: Path, section: dict, lines: list, voice: str, work
     work = work_root / sid
     work.mkdir(parents=True, exist_ok=True)
 
-    wav, timeline, audio_ms = build_section_audio(lines, work, voice, cache_dir=cache_dir)
+    wav, timeline, audio_ms, words = build_section_audio(lines, work, voice, cache_dir=cache_dir)
     video_s = ffprobe_duration(video)
     audio_s = audio_ms / 1000.0
 
@@ -145,7 +209,7 @@ def process_section(case_dir: Path, section: dict, lines: list, voice: str, work
         if i + 1 < len(timeline):
             end = min(end, timeline[i + 1][0] / 1000.0 - 0.05)
         entries.append([start, min(end, final_s), lines[i]])
-    return voiced, entries, final_s
+    return voiced, entries, final_s, words
 
 
 def fmt_ts(seconds: float) -> str:
@@ -189,7 +253,10 @@ def main():
     offset = 0.0
     for section in sections:
         lines = line_sources.get(section["id"]) or section.get("lecture_lines", [])
-        voiced, entries, final_s = process_section(case_dir, section, lines, args.voice, work_root, cache_dir=args.tts_cache)
+        voiced, entries, final_s, words = process_section(case_dir, section, lines, args.voice, work_root, cache_dir=args.tts_cache)
+        if not record_audio_actual(case_dir / "timeline.json", section["id"],
+                                   [(e[0], e[1]) for e in entries], final_s, words=words):
+            print(f"  {section['id']}: timeline 无此节,跳过 audio_actual 回写")
         voiced_paths.append(voiced)
         for start, end, text in entries:
             all_entries.append((offset + start, offset + end, text))
