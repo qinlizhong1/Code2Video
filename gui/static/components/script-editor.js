@@ -125,7 +125,13 @@ const ScriptEditor = {
     }
     async function open(name) {
       if (saveTimer) { clearTimeout(saveTimer); await save(); }
-      const data = await (await fetch("/api/scripts/" + encodeURIComponent(name))).json();
+      const r = await fetch("/api/scripts/" + encodeURIComponent(name));
+      const data = await r.json().catch(() => null);
+      if (!r.ok || !data || !Array.isArray(data.sections)) {
+        alert("打开失败: " + (data && data.detail ? data.detail : name));
+        await loadList();
+        return;
+      }
       script.value = Vue.reactive(data);
       current.value = { name };
       activeIdx.value = 0;
@@ -251,6 +257,7 @@ const ScriptEditor = {
       draft.topic = ""; draft.name = "";
       // 覆盖语义:丢弃当前编辑态,防止 open() 的 flush-save 把旧内容写回刚覆盖的文件
       clearTimeout(saveTimer); saveTimer = null; script.value = null; current.value = null;
+      overview.value = false;
       await loadList(); await open(name + ".json");
     }
     async function pollGen(id) {
