@@ -45,6 +45,13 @@ def create_app(jobs=None, store_dir: Path = None, cases_root: Path = None) -> Fa
     app.include_router(scripts_router)
     app.include_router(settings_router)
 
+    # index.html 不带版本号,显式 no-cache 防浏览器缓存旧入口(前端更新后用户刷新即得)
+    from fastapi.responses import FileResponse
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(GUI_DIR / "static" / "index.html", headers={"Cache-Control": "no-cache"})
+
     app.mount("/", StaticFiles(directory=GUI_DIR / "static", html=True), name="static")
     return app
 
