@@ -1,4 +1,4 @@
-"""Manual workbench REST: hand-code cases under CASES/HAND (code_only 路线的 GUI 通道)."""
+"""Manual workbench REST: 代码工作台的全 case 视图(HAND 可结构操作,其余 case 只可改码)。"""
 
 import json
 import re
@@ -12,19 +12,38 @@ router = APIRouter(prefix="/api/manual", tags=["manual"])
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_\-一-鿿]{1,64}$")
 ENGINES = ("manim", "blender", "remotion")
+SID_RE = re.compile(r"^section_(\d+)$")
+CASE_MARKERS = ("storyboard.json", "narration_script.json", "outline.json")
 
 
-def _hand_root(request: Request) -> Path:
-    return Path(request.app.state.cases_root) / "HAND"
+def _root(request: Request) -> Path:
+    return Path(request.app.state.cases_root)
 
 
-def _case_dir(request: Request, name: str) -> Path:
-    if not NAME_RE.match(name or ""):
-        raise HTTPException(status_code=422, detail=f"非法 case 名: {name!r}")
-    d = _hand_root(request) / name
-    if not d.is_relative_to(_hand_root(request)):
+def _case_dir(request: Request, prefix: str, name: str) -> Path:
+    if not NAME_RE.match(prefix or "") or not NAME_RE.match(name or ""):
+        raise HTTPException(status_code=422, detail=f"非法 case 路径: {prefix}/{name}")
+    d = _root(request) / prefix / name
+    if not d.is_relative_to(_root(request)):
         raise HTTPException(status_code=422, detail="路径越界")
     return d
+
+
+def _is_case_dir(d: Path) -> bool:
+    return any((d / f).exists() for f in CASE_MARKERS) \
+        or bool(list(d.glob("section_*.py"))) or bool(list(d.glob("section_*.tsx")))
+
+
+def _iter_cases(request: Request) -> list:
+    root = _root(request)
+    if not root.exists():
+        return []
+    out = []
+    for prefix_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+        for d in sorted(p for p in prefix_dir.iterdir() if p.is_dir()):
+            if _is_case_dir(d):
+                out.append(d)
+    return out
 
 
 def _outline(d: Path) -> dict:
@@ -48,26 +67,7 @@ def _first_glob(d: Path, pattern: str):
     return str(hits[0]) if hits else None
 
 
-@router.post("/cases", status_code=201)
-def create_case(request: Request, body: dict):
-    name = body.get("name")
-    engine = body.get("engine", "manim")
-    if not name or not NAME_RE.match(name):
-        raise HTTPException(status_code=422, detail=f"非法 case 名: {name!r}")
-    if engine not in ENGINES:
-        raise HTTPException(status_code=422, detail=f"engine 必须是 {ENGINES}")
-    d = _hand_root(request) / name
-    if d.exists():
-        raise HTTPException(status_code=409, detail=f"case 已存在: {name}")
-    d.mkdir(parents=True)
-    (d / "outline.json").write_text(
-        json.dumps({"topic": name, "engine": engine}, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"name": name, "path": str(d)}
-
-
-def _summary(request: Request, d: Path) -> dict:
-    name = d.name
-    outline = _outline(d)
+def _summary(d: Path) -> dict:
     bound = d / "narration_script.json"
     bound_topic = None
     if bound.exists():
@@ -76,37 +76,15 @@ def _summary(request: Request, d: Path) -> dict:
         except json.JSONDecodeError:
             pass
     return {
-        "name": name,
-        "engine": outline.get("engine", "manim"),
+        "prefix": d.parent.name,
+        "name": d.name,
+        "engine": _outline(d).get("engine", "manim"),
         "sections": len(_section_files(d)),
         "bound_topic": bound_topic,
         "silent": _first_glob(d, "*_silent.mp4"),
         "voiced": _first_glob(d, "*_voiced_subbed.mp4"),
+        "structural": d.parent.name == "HAND",
     }
-
-
-@router.get("/cases")
-def list_cases(request: Request):
-    root = _hand_root(request)
-    if not root.exists():
-        return []
-    return [_summary(request, d) for d in sorted(p for p in root.iterdir() if p.is_dir())]
-
-
-@router.get("/cases/{name}")
-def case_detail(request: Request, name: str):
-    d = _case_dir(request, name)
-    if not d.exists():
-        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
-    info = _summary(request, d)
-    info["sections"] = [
-        {"id": p.stem, "file": p.name, "code": p.read_text(encoding="utf-8")}
-        for p in _section_files(d)
-    ]
-    return info
-
-
-SID_RE = re.compile(r"^section_(\d+)$")
 
 
 def _section_code_file(d: Path, engine: str, sid: str) -> Path:
@@ -191,11 +169,84 @@ class Section{n}Scene(Scene):
 '''
 
 
-@router.put("/cases/{name}/sections/{sid}")
-def put_section(request: Request, name: str, sid: str, body: dict):
-    d = _case_dir(request, name)
+def _require_exists(d: Path):
     if not d.exists():
-        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
+        raise HTTPException(status_code=404, detail=f"case 不存在: {d.parent.name}/{d.name}")
+
+
+def _require_hand(d: Path):
+    if d.parent.name != "HAND":
+        raise HTTPException(status_code=403, detail="结构操作(加/删节/绑定)仅限 HAND case")
+
+
+@router.post("/cases", status_code=201)
+def create_case(request: Request, body: dict):
+    name = body.get("name")
+    engine = body.get("engine", "manim")
+    if not name or not NAME_RE.match(name):
+        raise HTTPException(status_code=422, detail=f"非法 case 名: {name!r}")
+    if engine not in ENGINES:
+        raise HTTPException(status_code=422, detail=f"engine 必须是 {ENGINES}")
+    d = _root(request) / "HAND" / name
+    if d.exists():
+        raise HTTPException(status_code=409, detail=f"case 已存在: {name}")
+    d.mkdir(parents=True)
+    (d / "outline.json").write_text(
+        json.dumps({"topic": name, "engine": engine}, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"name": name, "path": str(d)}
+
+
+@router.get("/cases")
+def list_cases(request: Request):
+    return [_summary(d) for d in _iter_cases(request)]
+
+
+@router.get("/narrations")
+def list_narrations(request: Request):
+    out = []
+    for d in _iter_cases(request):
+        p = d / "narration_script.json"
+        if not p.exists():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        out.append({
+            "prefix": d.parent.name, "name": d.name,
+            "topic": data.get("topic", d.name),
+            "sections": len(data.get("sections", [])),
+            "lines": sum(len(s.get("lines", [])) for s in data.get("sections", [])),
+            "voiced": _first_glob(d, "*_voiced_subbed.mp4") is not None,
+        })
+    return out
+
+
+@router.get("/cases/{prefix}/{name}")
+def case_detail(request: Request, prefix: str, name: str):
+    d = _case_dir(request, prefix, name)
+    _require_exists(d)
+    info = _summary(d)
+    info["sections"] = [
+        {"id": p.stem, "file": p.name, "code": p.read_text(encoding="utf-8")}
+        for p in _section_files(d)
+    ]
+    return info
+
+
+@router.get("/cases/{prefix}/{name}/narration")
+def case_narration(request: Request, prefix: str, name: str):
+    d = _case_dir(request, prefix, name)
+    p = d / "narration_script.json"
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="该 case 无讲稿快照")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+@router.put("/cases/{prefix}/{name}/sections/{sid}")
+def put_section(request: Request, prefix: str, name: str, sid: str, body: dict):
+    d = _case_dir(request, prefix, name)
+    _require_exists(d)
     if not SID_RE.match(sid):
         raise HTTPException(status_code=422, detail=f"非法节 id: {sid!r}(须形如 section_1)")
     code = body.get("code")
@@ -206,25 +257,24 @@ def put_section(request: Request, name: str, sid: str, body: dict):
     return {"ok": True, "file": f.name, "lint": _lint(code, sid)}
 
 
-@router.post("/cases/{name}/sections")
-def add_section(request: Request, name: str):
-    d = _case_dir(request, name)
-    if not d.exists():
-        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
-    nums = [int(m.group(1)) for p in _section_files(d)
-            if (m := SID_RE.match(p.stem))]
-    n = max(nums, default=0) + 1
+@router.post("/cases/{prefix}/{name}/sections")
+def add_section(request: Request, prefix: str, name: str):
+    d = _case_dir(request, prefix, name)
+    _require_exists(d)
+    _require_hand(d)
+    n = max((int(m.group(1)) for p in _section_files(d) if (m := SID_RE.match(p.stem))), default=0) + 1
     sid = f"section_{n}"
-    f = _section_code_file(d, _outline(d).get("engine", "manim"), sid)
-    f.write_text(_template(_outline(d).get("engine", "manim"), n), encoding="utf-8")
+    engine = _outline(d).get("engine", "manim")
+    f = _section_code_file(d, engine, sid)
+    f.write_text(_template(engine, n), encoding="utf-8")
     return {"id": sid, "file": f.name}
 
 
-@router.delete("/cases/{name}/sections/{sid}")
-def delete_section(request: Request, name: str, sid: str):
-    d = _case_dir(request, name)
-    if not d.exists():
-        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
+@router.delete("/cases/{prefix}/{name}/sections/{sid}")
+def delete_section(request: Request, prefix: str, name: str, sid: str):
+    d = _case_dir(request, prefix, name)
+    _require_exists(d)
+    _require_hand(d)
     if not SID_RE.match(sid):
         raise HTTPException(status_code=422, detail=f"非法节 id: {sid!r}")
     removed = False
@@ -244,11 +294,11 @@ def delete_section(request: Request, name: str, sid: str):
     return {"ok": True}
 
 
-@router.post("/cases/{name}/bind")
-def bind_script(request: Request, name: str, body: dict):
-    d = _case_dir(request, name)
-    if not d.exists():
-        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
+@router.post("/cases/{prefix}/{name}/bind")
+def bind_script(request: Request, prefix: str, name: str, body: dict):
+    d = _case_dir(request, prefix, name)
+    _require_exists(d)
+    _require_hand(d)
     script_name = body.get("script_name")
     try:
         script = load_script(Path(request.app.state.store_dir), script_name)
