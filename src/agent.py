@@ -179,6 +179,22 @@ def find_section_video(output_dir, section_id: str) -> Path | None:
     return p if p.exists() else None
 
 
+def merge_silent(output_dir, ordered_videos: list, topic: str) -> Path:
+    """code_only 用:按传入顺序 concat 出无声片(不复用 merge_videos 的字典序)。"""
+    output_dir = Path(output_dir)
+    list_file = output_dir / "video_list_code_only.txt"
+    with open(list_file, "w", encoding="utf-8") as f:
+        for p in ordered_videos:
+            f.write(f"file '{str(p).replace(f'{output_dir}/', '')}'\n")
+    out = output_dir / f"{topic_to_safe_name(topic)}_silent.mp4"
+    result = subprocess.run(
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file), "-c", "copy", str(out)],
+        capture_output=True, text=True)
+    if result.returncode != 0 or not out.exists():
+        raise RuntimeError(f"无声合并失败:\n{(result.stderr or result.stdout)[-600:]}")
+    return out
+
+
 def check_section_timing(video_path, line_frames: list, fps: int = 15) -> dict:
     """确定性时间检查(不进 VLM):
     - 时长:ffprobe 实测 vs sum(line_frames)/fps,偏差 > max(2s, 15%) 判失败;
@@ -1246,6 +1262,85 @@ class TeachingVideoAgent:
         save_override(self.output_dir, section_id, new_frames, n_lines=len(lines), note="retime")
         print(f"✅ {section_id} retimed: {video}")
         return video
+
+    def code_only_run(self, force: bool = False) -> Path:
+        """手工代码直渲:渲染 + 合并无声片(零 LLM;mtime 增量,引擎变化全渲)。"""
+        engine = getattr(self.cfg, "engine", "manim")
+        marker = self.output_dir / ".code_only_engine"
+        prev_engine = marker.read_text(encoding="utf-8").strip() if marker.exists() else None
+        full_render = force or prev_engine != engine
+
+        storyboard_path = self.output_dir / "storyboard.json"
+        if storyboard_path.exists():
+            storyboard = json.loads(storyboard_path.read_text(encoding="utf-8"))
+        else:
+            storyboard = synthesize_storyboard_from_code(self.output_dir, engine)
+            if not storyboard["sections"]:
+                raise ValueError(f"case 目录没有 section_*.py/.tsx: {self.output_dir}")
+            storyboard_path.write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"🎬 [code_only] 已从代码文件合成 storyboard({len(storyboard['sections'])} 节)")
+        sections = [Section(id=s["id"], title=s.get("title", s["id"]),
+                            lecture_lines=s.get("lecture_lines", []), animations=s.get("animations", []))
+                    for s in storyboard["sections"]]
+
+        code_files, missing = {}, []
+        for sec in sections:
+            cf = section_code_file(engine, self.output_dir, sec.id)
+            (code_files.setdefault(sec.id, cf) if cf.exists() else missing.append(sec.id))
+        if missing:
+            raise ValueError(f"🎬 [code_only] 缺少代码文件: {missing}(已有: {sorted(code_files)};engine={engine})")
+
+        skeleton = (REMOTION_DIR / "src" / "skeleton.tsx") if engine == "remotion" else None
+        for sec in sections:
+            code_file = code_files[sec.id]
+            existing = None if full_render else find_section_video(self.output_dir, sec.id)
+            if existing:
+                ref_mtimes = [code_file.stat().st_mtime]
+                if skeleton is not None and skeleton.exists():
+                    ref_mtimes.append(skeleton.stat().st_mtime)
+                if all(existing.stat().st_mtime > m for m in ref_mtimes):
+                    self.section_videos[sec.id] = str(existing)
+                    self._code_only_timeline(sec, code_file, existing)
+                    print(f"🎬 [code_only] {sec.id} 跳过(增量,视频比代码新)")
+                    continue
+
+            scene_name = f"{sec.id.title().replace('_', '')}Scene"
+            clear_stale_output(self.output_dir, sec.id, scene_name)
+            entry = stage_remotion_entry(self.output_dir, sec.id) if engine == "remotion" else None
+            cmd, cwd = render_section_cmd(engine, code_file.name, scene_name,
+                                          output_dir=self.output_dir, entry=entry,
+                                          clean=getattr(self.cfg, "clean_mode", True))
+            result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=600)
+            video = find_section_video(self.output_dir, sec.id)
+            if result.returncode != 0 or not video:
+                raise RuntimeError(f"🎬 [code_only] {sec.id} 渲染失败:\n{(result.stderr or result.stdout)[-600:]}")
+            self.section_videos[sec.id] = str(video)
+            print(f"🎬 [code_only] {sec.id} 渲染完成: {video}")
+            self._code_only_timeline(sec, code_file, video)
+
+        marker.write_text(engine, encoding="utf-8")
+
+        topic = self.learning_topic
+        outline_path = self.output_dir / "outline.json"
+        if outline_path.exists():
+            try:
+                topic = json.loads(outline_path.read_text(encoding="utf-8")).get("topic") or topic
+            except json.JSONDecodeError:
+                pass
+        return merge_silent(self.output_dir, [self.section_videos[s.id] for s in sections], topic)
+
+    def _code_only_timeline(self, section: Section, code_file: Path, video: Path) -> None:
+        """LINE_FRAMES best-effort 入册 timeline(行数一致且非空;异常不中断渲染)。"""
+        frames = parse_line_frames_constant(code_file.read_text(encoding="utf-8"))
+        if not (frames and section.lecture_lines and len(frames) == len(section.lecture_lines)):
+            print(f"🎬 [code_only] {section.id} LINE_FRAMES/讲稿行不匹配,跳过 timeline 入册")
+            return
+        try:
+            merge_scene(self.output_dir / "timeline.json", getattr(self.cfg, "engine", "manim"), 15,
+                        scene_entry(section.id, section.title, section.lecture_lines, frames,
+                                    sum(frames) + round(0.6 * 15), video=str(video), manual=True))
+        except Exception as e:
+            print(f"⚠️ [code_only] {section.id} timeline 入册失败({e})")
 
     def render_section_worker(self, section_data) -> Tuple[str, bool, Optional[str]]:
         section_id = "unknown"
