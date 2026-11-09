@@ -55,7 +55,7 @@ const ManualPage = {
           <button v-if="detail.structural" class="danger" style="margin-left:auto" @click="delSection(s)">删除节</button>
         </div>
         <textarea v-model="s.code" rows="12" spellcheck="false"
-                  style="width:100%;font-family:ui-monospace,Menlo,monospace;font-size:12px"></textarea>
+                  style="width:100%;min-height:220px;font-family:ui-monospace,Menlo,monospace;font-size:12px"></textarea>
         <div class="row" style="margin-top:6px">
           <button class="primary" @click="saveSection(s)">保存本节</button>
           <span class="muted" v-if="s.savedMsg">{{ s.savedMsg }}</span>
@@ -76,14 +76,20 @@ const ManualPage = {
     </div>
 
     <div class="card" v-if="detail.silent || detail.voiced">
-      <div v-if="detail.silent" style="margin-bottom:8px">
-        <div class="muted">无声片</div>
-        <video :src="'/api/cases-media/' + rel(detail.silent)" controls style="max-width:100%"></video>
+      <div class="row" style="cursor:pointer" @click="showProds = !showProds">
+        <b>产物</b>
+        <span class="muted">{{ showProds ? '▾ 收起' : '▸ 展开(无声片 / 配音成片)' }}</span>
       </div>
-      <div v-if="detail.voiced">
-        <div class="muted">配音成片</div>
-        <video :src="'/api/cases-media/' + rel(detail.voiced)" controls style="max-width:100%"></video>
-      </div>
+      <template v-if="showProds">
+        <div v-if="detail.silent" style="margin-top:8px">
+          <div class="muted">无声片</div>
+          <video :src="'/api/cases-media/' + rel(detail.silent)" controls style="max-width:100%"></video>
+        </div>
+        <div v-if="detail.voiced" style="margin-top:8px">
+          <div class="muted">配音成片</div>
+          <video :src="'/api/cases-media/' + rel(detail.voiced)" controls style="max-width:100%"></video>
+        </div>
+      </template>
     </div>
   </div>
 
@@ -104,6 +110,7 @@ const ManualPage = {
     const engines = ["manim", "blender", "remotion"];
     const job = ref(null);
     const forceRender = ref(false);
+    const showProds = ref(false);
 
     function rel(p) {
       const i = p.indexOf("CASES/");
@@ -184,6 +191,7 @@ const ManualPage = {
         if (j.status === "running") { setTimeout(tick, 2500); return; }
         job.value = null;
         await done();
+        showProds.value = true;  // 任务完成后自动展开产物
       };
       setTimeout(tick, 2500);
     }
@@ -221,7 +229,7 @@ const ManualPage = {
       }
     });
 
-    return { cases, cur, detail, scripts, pickScript, draft, engines, job, forceRender,
+    return { cases, cur, detail, scripts, pickScript, draft, engines, job, forceRender, showProds,
              rel, lintText, create, open, saveSection, addSection, delSection, bind, render, voice };
   },
 };
