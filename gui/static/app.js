@@ -6,7 +6,7 @@ const app = createApp({
     const badge = ref("");
     const nav = [
       { view: "scripts", label: "讲稿工作台", ico: "📝" },
-      { view: "manual", label: "手工工作台", ico: "🔧" },
+      { view: "manual", label: "代码工作台", ico: "🔧" },
       { view: "jobs", label: "生成任务", ico: "🎬" },
       { view: "library", label: "作品库", ico: "📺" },
       { view: "settings", label: "设置", ico: "⚙️" },

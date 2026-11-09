@@ -3,7 +3,7 @@ const ManualPage = {
 <div class="workbench">
   <div class="outline-col">
     <div class="card">
-      <h3 style="margin:0 0 10px;font-size:15px">新建手工 case</h3>
+      <h3 style="margin:0 0 10px;font-size:15px">新建代码 case</h3>
       <div class="gen-form" style="flex-direction:column;align-items:stretch">
         <input v-model="draft.name" placeholder="case 名,如:向量入门(英文/中文)">
         <div style="display:flex;gap:12px;flex-wrap:wrap;margin:2px 0 8px">
@@ -11,31 +11,34 @@ const ManualPage = {
             <input type="radio" :value="e" v-model="draft.engine">{{ e }}
           </label>
         </div>
-        <button class="primary" :disabled="!draft.name" @click="create">创建</button>
+        <button class="primary" :disabled="!draft.name" @click="create">创建(落在 HAND)</button>
       </div>
     </div>
 
     <div class="card" style="flex:1;overflow:auto">
-      <h3 style="margin:0 0 8px;font-size:15px">手工 case 库</h3>
-      <div v-for="c in cases" :key="c.name" class="script-list-item"
-           :class="{active: cur===c.name}" @click="open(c.name)">
+      <h3 style="margin:0 0 8px;font-size:15px">全部 case(作品代码档案)</h3>
+      <div v-for="c in cases" :key="c.prefix + '/' + c.name" class="script-list-item"
+           :class="{active: cur && cur.prefix===c.prefix && cur.name===c.name}"
+           @click="open(c.prefix, c.name)">
         <div>
           <div>{{ c.name }}</div>
-          <div class="muted">{{ c.bound_topic ? '已绑定: ' + c.bound_topic : '未绑定讲稿' }}</div>
+          <div class="muted">{{ c.prefix }} · {{ c.bound_topic ? '稿: ' + c.bound_topic : '无讲稿' }}</div>
         </div>
         <div class="meta">{{ c.engine }} · {{ c.sections }}节</div>
       </div>
-      <div v-if="!cases.length" class="muted">暂无手工 case</div>
+      <div v-if="!cases.length" class="muted">暂无 case</div>
     </div>
   </div>
 
   <div class="detail-col" v-if="detail">
     <div class="card" style="display:flex;align-items:center;gap:10px">
+      <span class="tag">{{ detail.prefix }}</span>
       <b>{{ detail.name }}</b>
       <span class="tag">{{ detail.engine }}</span>
       <span class="tag">{{ detail.sections.length }} 节</span>
       <span v-if="detail.bound_topic" class="tag">稿: {{ detail.bound_topic }}</span>
-      <div style="margin-left:auto" class="row">
+      <span v-if="!detail.structural" class="tag" title="生成管线 case:代码可改可渲,结构(加删节/绑定)由管线管理">只改码</span>
+      <div v-if="detail.structural" style="margin-left:auto" class="row">
         <select v-model="pickScript">
           <option value="" disabled>选择讲稿…</option>
           <option v-for="s in scripts" :key="s.name" :value="s.name">{{ s.topic }}({{ s.sections }}节)</option>
@@ -49,7 +52,7 @@ const ManualPage = {
         <div class="row" style="margin-bottom:6px">
           <b>{{ s.id }}</b>
           <span class="muted" style="font-size:12px">{{ lintText(s) }}</span>
-          <button class="danger" style="margin-left:auto" @click="delSection(s)">删除节</button>
+          <button v-if="detail.structural" class="danger" style="margin-left:auto" @click="delSection(s)">删除节</button>
         </div>
         <textarea v-model="s.code" rows="12" spellcheck="false"
                   style="width:100%;font-family:ui-monospace,Menlo,monospace;font-size:12px"></textarea>
@@ -58,13 +61,13 @@ const ManualPage = {
           <span class="muted" v-if="s.savedMsg">{{ s.savedMsg }}</span>
         </div>
       </div>
-      <div v-if="!detail.sections.length" class="muted">还没有节,点下方加一节开始。</div>
-      <button @click="addSection">+ 加一节(按 {{ detail.engine }} 模板)</button>
+      <div v-if="!detail.sections.length" class="muted">还没有节。</div>
+      <button v-if="detail.structural" @click="addSection">+ 加一节(按 {{ detail.engine }} 模板)</button>
     </div>
 
     <div class="card">
       <div class="row">
-        <button class="primary" :disabled="job" @click="render">🎬 code_only 渲染</button>
+        <button class="primary" :disabled="job || !detail.sections.length" @click="render">🎬 code_only 渲染</button>
         <label class="row" style="gap:4px"><input type="checkbox" v-model="forceRender">强制全渲</label>
         <button :disabled="job || !detail.silent" @click="voice">🎙 配音 + 字幕</button>
         <span class="muted" v-if="job">{{ job.msg }}</span>
@@ -86,14 +89,14 @@ const ManualPage = {
 
   <div class="detail-col" v-else>
     <div class="card" style="text-align:center;padding:60px;color:#889">
-      从左侧创建或打开一个手工 case 开始
+      从左侧创建或打开一个 case 开始
     </div>
   </div>
 </div>
 `,
   setup() {
     const cases = ref([]);
-    const cur = ref(null);
+    const cur = ref(null);           // {prefix, name}
     const detail = ref(null);
     const scripts = ref([]);
     const pickScript = ref("");
@@ -113,19 +116,20 @@ const ManualPage = {
       if (ok1 && ok2) return "✅ 契约完整";
       return `💡 建议:类名 Section${n}Scene${ok1 ? "" : "(缺失)"} · LINE_FRAMES${ok2 ? "" : "(缺失)"}`;
     }
+    function caseDir() { return cur.value.prefix + "/" + cur.value.name; }
 
     async function loadCases() {
       cases.value = await (await fetch("/api/manual/cases")).json();
     }
-    async function open(name) {
-      const data = await (await fetch("/api/manual/cases/" + encodeURIComponent(name))).json();
+    async function open(prefix, name) {
+      const data = await (await fetch("/api/manual/cases/" + encodeURIComponent(prefix) + "/" + encodeURIComponent(name))).json();
       data.sections.forEach(s => { s.savedMsg = ""; });
       detail.value = Vue.reactive(data);
-      cur.value = name;
+      cur.value = { prefix, name };
     }
     async function refresh() {
       await loadCases();
-      if (cur.value) await open(cur.value);
+      if (cur.value) await open(cur.value.prefix, cur.value.name);
     }
 
     async function create() {
@@ -137,11 +141,11 @@ const ManualPage = {
       if (!r.ok) { alert("创建失败: " + (await r.json()).detail); return; }
       draft.name = "";
       await loadCases();
-      await open(name);
+      await open("HAND", name);
     }
 
     async function saveSection(s) {
-      const r = await fetch(`/api/manual/cases/${encodeURIComponent(cur.value)}/sections/${s.id}`, {
+      const r = await fetch(`/api/manual/cases/${encodeURIComponent(cur.value.prefix)}/${encodeURIComponent(cur.value.name)}/sections/${s.id}`, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code: s.code }),
       });
@@ -151,17 +155,17 @@ const ManualPage = {
     }
 
     async function addSection() {
-      await fetch(`/api/manual/cases/${encodeURIComponent(cur.value)}/sections`, { method: "POST" });
+      await fetch(`/api/manual/cases/${encodeURIComponent(cur.value.prefix)}/${encodeURIComponent(cur.value.name)}/sections`, { method: "POST" });
       await refresh();
     }
     async function delSection(s) {
       if (!confirm(`删除 ${s.id}?(代码文件与 storyboard 条目一并移除)`)) return;
-      await fetch(`/api/manual/cases/${encodeURIComponent(cur.value)}/sections/${s.id}`, { method: "DELETE" });
+      await fetch(`/api/manual/cases/${encodeURIComponent(cur.value.prefix)}/${encodeURIComponent(cur.value.name)}/sections/${s.id}`, { method: "DELETE" });
       await refresh();
     }
 
     async function bind() {
-      const r = await fetch(`/api/manual/cases/${encodeURIComponent(cur.value)}/bind`, {
+      const r = await fetch(`/api/manual/cases/${encodeURIComponent(cur.value.prefix)}/${encodeURIComponent(cur.value.name)}/bind`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ script_name: pickScript.value }),
       });
@@ -187,7 +191,7 @@ const ManualPage = {
     async function render() {
       const r = await fetch("/api/jobs/code_only", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ case_dir: "HAND/" + cur.value, force: forceRender.value }),
+        body: JSON.stringify({ case_dir: caseDir(), force: forceRender.value }),
       });
       if (!r.ok) { alert("启动失败: " + (await r.json()).detail); return; }
       const { job_id } = await r.json();
@@ -196,7 +200,7 @@ const ManualPage = {
     async function voice() {
       const r = await fetch("/api/jobs/postprocess", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ case_dir: "HAND/" + cur.value }),
+        body: JSON.stringify({ case_dir: caseDir() }),
       });
       if (!r.ok) { alert("启动失败: " + (await r.json()).detail); return; }
       const { job_id } = await r.json();
@@ -206,6 +210,15 @@ const ManualPage = {
     onMounted(async () => {
       await loadCases();
       scripts.value = await (await fetch("/api/scripts")).json();
+      // #/manual?case=<prefix>/<name> 直开(供作品库跳转)
+      const q = location.hash.split("?")[1];
+      if (q) {
+        const c = new URLSearchParams(q).get("case");
+        if (c && c.includes("/")) {
+          const [p, ...rest] = c.split("/");
+          await open(decodeURIComponent(p), decodeURIComponent(rest.join("/")));
+        }
+      }
     });
 
     return { cases, cur, detail, scripts, pickScript, draft, engines, job, forceRender,
