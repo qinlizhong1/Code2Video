@@ -40,6 +40,11 @@ def list_cases(cases_root: Path) -> list:
     items = []
     for prefix_dir in sorted(p for p in cases_root.iterdir() if p.is_dir()):
         for case in sorted(p for p in prefix_dir.iterdir() if p.is_dir()):
+            # 假 case 过滤:无任何 case 标记文件的工作子目录(voice_work/__pycache__/media)不列
+            if not any((case / f).exists() for f in
+                       ("storyboard.json", "narration_script.json", "outline.json")) \
+                    and not list(case.glob("section_*.py")) and not list(case.glob("section_*.tsx")):
+                continue
             item = {
                 "prefix": prefix_dir.name,
                 "dir_name": case.name,

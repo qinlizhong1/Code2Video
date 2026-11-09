@@ -63,3 +63,14 @@ def test_engine_detection(tmp_path):
     assert items["0-a"]["engine"] == "manim"
     assert items["0-b"]["engine"] == "blender"
     assert items["0-c"]["engine"] == "remotion"
+
+
+def test_list_cases_filters_non_case_dirs(tmp_path):
+    # 真 case:含 outline;假目录:voice_work/__pycache__/media 等工作子目录
+    real = tmp_path / "P_CLAUDE" / "0-主题"
+    real.mkdir(parents=True)
+    (real / "outline.json").write_text('{"topic": "T"}')
+    for junk in ("voice_work", "__pycache__", "media"):
+        (tmp_path / "P_CLAUDE" / junk).mkdir()
+    items = cases_mod.list_cases(tmp_path)
+    assert [i["dir_name"] for i in items] == ["0-主题"]
