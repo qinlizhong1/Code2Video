@@ -10,6 +10,7 @@ const ScriptEditor = {
           <input v-model="draft.name" placeholder="文件名(英文/中文)">
           <input v-model.number="draft.sections" type="number" min="1" max="80" style="width:80px" title="节数">
           <button class="primary" :disabled="!draft.topic || !draft.name || genJob" @click="generate">生成初稿</button>
+          <button :disabled="!draft.name || genJob" @click="createBlank" title="不调 LLM,建一份空白讲稿手工编辑">空白新建</button>
         </div>
         <div class="muted" v-if="genJob">{{ genMsg }}</div>
       </div>
@@ -240,6 +241,18 @@ const ScriptEditor = {
       genJob.value = job_id;
       pollGen(job_id);
     }
+    async function createBlank() {
+      const name = draft.name.replace(/\.json$/, "");
+      const body = { topic: draft.topic || name, target_audience: "高中生及以上、具备基本函数与坐标系知识",
+                     sections: [{ id: "section_1", title: "第 1 节", lines: ["(写下第一句口播)"] }] };
+      const r = await fetch("/api/scripts/" + encodeURIComponent(name),
+        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) { alert("创建失败: " + (await r.json()).detail); return; }
+      draft.topic = ""; draft.name = "";
+      // 覆盖语义:丢弃当前编辑态,防止 open() 的 flush-save 把旧内容写回刚覆盖的文件
+      clearTimeout(saveTimer); saveTimer = null; script.value = null; current.value = null;
+      await loadList(); await open(name + ".json");
+    }
     async function pollGen(id) {
       const job = await (await fetch("/api/jobs/" + id)).json();
       if (job.status === "running") { setTimeout(() => pollGen(id), 2500); return; }
@@ -260,7 +273,7 @@ const ScriptEditor = {
     return {
       scripts, script, current, activeIdx, overview, saveState, genJob, genMsg, draft,
       sec, totalLines, estMinutes, estSec, estLines,
-      generate, open, touch, addSection, delSection, splitSection, mergeUp,
+      generate, createBlank, open, touch, addSection, delSection, splitSection, mergeUp,
       addLine, delLine, moveLine, autoGrow, preview,
     };
   },
