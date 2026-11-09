@@ -165,7 +165,9 @@ def _alignment_summary(case: Path):
 
 def case_detail(case: Path) -> dict:
     case = Path(case)
-    storyboard = json.loads((case / "storyboard.json").read_text(encoding="utf-8"))
+    sb_path = case / "storyboard.json"
+    # 无 storyboard(未渲染/未绑定的 code_only case):详情给空节,不 500
+    storyboard = json.loads(sb_path.read_text(encoding="utf-8")) if sb_path.exists() else {"sections": []}
     narration = {}
     ns = case / "narration_script.json"
     if ns.exists():

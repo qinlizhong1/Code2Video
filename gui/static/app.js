@@ -2,7 +2,7 @@ const { createApp, ref, computed, onMounted } = Vue;
 
 const app = createApp({
   setup() {
-    const view = ref(location.hash.replace("#/", "") || "scripts");
+    const view = ref(location.hash.replace("#/", "").split("?")[0] || "scripts");
     const badge = ref("");
     const nav = [
       { view: "scripts", label: "讲稿工作台", ico: "📝" },
@@ -12,7 +12,7 @@ const app = createApp({
       { view: "settings", label: "设置", ico: "⚙️" },
     ];
     window.addEventListener("hashchange", () => {
-      view.value = location.hash.replace("#/", "") || "scripts";
+      view.value = location.hash.replace("#/", "").split("?")[0] || "scripts";
     });
 
     async function refreshBadge() {

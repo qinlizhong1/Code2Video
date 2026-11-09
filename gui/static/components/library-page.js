@@ -29,6 +29,7 @@ const LibraryPage = {
       <b style="font-size:16px">{{ detail.topic }}</b>
       <span class="tag">{{ fmtDur(detail.duration) }}</span>
       <div style="margin-left:auto" class="row">
+        <a :href="'#/manual?case=' + encodeURIComponent(manualRef(detail))"><button>💻 在代码工作台打开</button></a>
         <button @click="reveal">在 Finder 中显示</button>
         <a v-if="detail.srt" :href="'/api/cases-media/' + rel(detail.srt)" target="_blank"><button>查看字幕文件</button></a>
       </div>
@@ -98,6 +99,10 @@ const LibraryPage = {
     function engineOf(detail) {
       return detail.sections_engine || detail.engine || null;
     }
+    function manualRef(detail) {
+      const i = detail.path.indexOf("CASES/");
+      return i >= 0 ? detail.path.slice(i + "CASES/".length) : detail.path;
+    }
     function engineName(e) { return { manim: "Manim·2D数学", blender: "Blender·3D", remotion: "Remotion·图文" }[e] || e; }
     function engineStyle(e) {
       return { manim: "background:#dce8fd;color:#2a5db0", blender: "background:#fde3cd;color:#9a5b12", remotion: "background:#d9f2e3;color:#1f7a4d" }[e] || "";
@@ -143,6 +148,6 @@ const LibraryPage = {
 
     onMounted(load);
 
-    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen, engineOf, engineName, engineStyle };
+    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen, engineOf, engineName, engineStyle, manualRef };
   },
 };

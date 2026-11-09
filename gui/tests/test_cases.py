@@ -74,3 +74,12 @@ def test_list_cases_filters_non_case_dirs(tmp_path):
         (tmp_path / "P_CLAUDE" / junk).mkdir()
     items = cases_mod.list_cases(tmp_path)
     assert [i["dir_name"] for i in items] == ["0-主题"]
+
+
+def test_case_detail_tolerates_missing_storyboard(tmp_path):
+    # HAND/code_only case 可能没有 storyboard.json(未渲染未绑定):详情不应 500
+    case = tmp_path / "H" / "0-x"
+    case.mkdir(parents=True)
+    (case / "outline.json").write_text('{"topic": "x"}')
+    d = cases_mod.case_detail(case)
+    assert d["sections"] == [] and d["topic"] == "x"

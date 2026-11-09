@@ -27,6 +27,18 @@ const ScriptEditor = {
       </div>
       <div v-if="!scripts.length" class="muted">暂无讲稿</div>
     </div>
+
+    <div class="card" style="flex:1;overflow:auto">
+      <h3 style="margin:0 0 8px;font-size:15px">作品讲稿快照(只读)</h3>
+      <div v-for="sn in snapshots" :key="sn.prefix + '/' + sn.name" class="script-list-item" @click="openSnapshot(sn)">
+        <div>
+          <div>{{ sn.topic }}</div>
+          <div class="muted">{{ sn.prefix }}/{{ sn.name }}</div>
+        </div>
+        <div class="meta">{{ sn.sections }}节·{{ sn.lines }}行{{ sn.voiced ? '·已配音' : '' }}</div>
+      </div>
+      <div v-if="!snapshots.length" class="muted">暂无作品快照</div>
+    </div>
   </div>
 
   <div class="detail-col" v-if="script">
@@ -94,6 +106,25 @@ const ScriptEditor = {
     </div>
   </div>
 
+  <div class="detail-col" v-else-if="snap">
+    <div class="card" style="display:flex;align-items:center;gap:10px">
+      <span class="tag">{{ snap.prefix }}</span>
+      <b>{{ snap.topic }}</b>
+      <span class="tag">作品讲稿快照(只读)</span>
+      <div style="margin-left:auto" class="row">
+        <button class="primary" @click="saveAsMaster">存为讲稿库母本</button>
+        <button @click="snap=null">关闭</button>
+      </div>
+    </div>
+    <div class="card" style="flex:1;overflow:auto">
+      <div v-for="(s, i) in snap.data.sections" :key="i" class="card" style="margin-bottom:10px">
+        <div class="row"><b>{{ i+1 }}. {{ s.title }}</b><span class="meta muted" style="margin-left:auto">{{ s.lines.length }}行</span></div>
+        <div class="muted" style="margin-top:6px;white-space:pre-wrap">{{ s.lines.join('\\n') }}</div>
+      </div>
+    </div>
+    <div class="stats-bar"><span>快照是出片时使用的讲稿存档;要修改请存为母本后编辑,再回代码工作台重新绑定。</span></div>
+  </div>
+
   <div class="detail-col" v-else>
     <div class="card" style="text-align:center;padding:60px;color:#889">
       从左侧打开或新建一份讲稿开始
@@ -104,6 +135,8 @@ const ScriptEditor = {
   setup() {
     const scripts = ref([]);
     const script = ref(null);
+    const snapshots = ref([]);
+    const snap = ref(null);
     const current = ref(null);
     const activeIdx = ref(0);
     const overview = ref(false);
@@ -125,6 +158,7 @@ const ScriptEditor = {
     }
     async function open(name) {
       if (saveTimer) { clearTimeout(saveTimer); await save(); }
+      snap.value = null;
       const r = await fetch("/api/scripts/" + encodeURIComponent(name));
       const data = await r.json().catch(() => null);
       if (!r.ok || !data || !Array.isArray(data.sections)) {
@@ -269,8 +303,33 @@ const ScriptEditor = {
       open(draft.name + ".json");
     }
 
+    async function openSnapshot(sn) {
+      if (saveTimer) { clearTimeout(saveTimer); await save(); }
+      const data = await (await fetch("/api/manual/cases/" + encodeURIComponent(sn.prefix) + "/" + encodeURIComponent(sn.name) + "/narration")).json();
+      script.value = null; current.value = null; saveState.value = "";
+      snap.value = { prefix: sn.prefix, name: sn.name, topic: sn.topic, data };
+    }
+    async function saveAsMaster() {
+      const defName = "快照_" + String(snap.value.topic || snap.value.name).replace(/[^A-Za-z0-9_\-一-鿿]/g, "").slice(0, 24);
+      let name = (prompt("存为讲稿库母本,文件名:", defName) || "").replace(/\.json$/, "");
+      if (!name) return;
+      if (scripts.value.some(s => s.name === name + ".json") && !confirm(`讲稿库已有 ${name}.json,覆盖?`)) return;
+      const body = {
+        topic: snap.value.data.topic || snap.value.topic,
+        target_audience: snap.value.data.target_audience || "高中生及以上、具备基本函数与坐标系知识",
+        sections: snap.value.data.sections.map(s => ({ id: s.id, title: s.title, lines: s.lines })),
+      };
+      const r = await fetch("/api/scripts/" + encodeURIComponent(name),
+        { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) { alert("保存失败: " + (await r.json()).detail); return; }
+      snap.value = null;
+      await loadList();
+      await open(name + ".json");
+    }
+
     onMounted(async () => {
       loadList();
+      try { snapshots.value = await (await fetch("/api/manual/narrations")).json(); } catch { snapshots.value = []; }
       try {
         const st = await (await fetch("/api/settings")).json();
         if (st.tts_voice) voice.value = st.tts_voice;
@@ -278,9 +337,9 @@ const ScriptEditor = {
     });
 
     return {
-      scripts, script, current, activeIdx, overview, saveState, genJob, genMsg, draft,
+      scripts, script, snapshots, snap, current, activeIdx, overview, saveState, genJob, genMsg, draft,
       sec, totalLines, estMinutes, estSec, estLines,
-      generate, createBlank, open, touch, addSection, delSection, splitSection, mergeUp,
+      generate, createBlank, open, openSnapshot, saveAsMaster, touch, addSection, delSection, splitSection, mergeUp,
       addLine, delLine, moveLine, autoGrow, preview,
     };
   },
