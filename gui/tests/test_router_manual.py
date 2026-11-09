@@ -116,3 +116,29 @@ def test_bind_mismatch_no_partial_write(client, tmp_path):
 def test_bind_unknown_script(client):
     _mk(client)
     assert client.post("/api/manual/cases/demo/bind", json={"script_name": "ghost.json"}).status_code == 422
+
+
+def test_bind_warns_line_count_mismatch(client, tmp_path):
+    import json
+    _mk(client)
+    client.post("/api/manual/cases/demo/sections")            # 模板 LINE_FRAMES=[90] 即 1 条
+    (tmp_path / "scripts" / "s2.json").write_text(json.dumps(
+        {"topic": "T", "sections": [{"id": "section_1", "title": "一", "lines": ["行一", "行二"]}]},
+        ensure_ascii=False))
+    r = client.post("/api/manual/cases/demo/bind", json={"script_name": "s2.json"})
+    assert r.status_code == 200                                # 软警告,不拒绑
+    assert any("section_1" in w for w in r.json()["warnings"])
+
+
+def test_bind_no_warning_when_matched_or_no_constant(client, tmp_path):
+    import json
+    _mk(client)
+    client.post("/api/manual/cases/demo/sections")
+    (tmp_path / "scripts" / "s3.json").write_text(json.dumps(
+        {"topic": "T", "sections": [{"id": "section_1", "title": "一", "lines": ["唯一一行"]}]},
+        ensure_ascii=False))
+    r = client.post("/api/manual/cases/demo/bind", json={"script_name": "s3.json"})
+    assert r.json()["warnings"] == []                          # 1 行 vs [90] 匹配,无警告
+    (tmp_path / "HAND/demo/section_1.py").write_text("x = 1")  # 无 LINE_FRAMES 常量
+    r2 = client.post("/api/manual/cases/demo/bind", json={"script_name": "s3.json"})
+    assert r2.json()["warnings"] == []                         # 无常量不比对、不警告

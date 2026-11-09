@@ -166,6 +166,10 @@ const ManualPage = {
         body: JSON.stringify({ script_name: pickScript.value }),
       });
       if (!r.ok) { alert("绑定失败: " + (await r.json()).detail); return; }
+      const data = await r.json();
+      if (data.warnings && data.warnings.length) {
+        alert("已绑定,但行数不匹配(行级时间轴将不对齐,可改代码顶部 LINE_FRAMES 校准):\n" + data.warnings.join("\n"));
+      }
       await refresh();
     }
 

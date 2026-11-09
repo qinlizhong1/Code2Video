@@ -267,4 +267,17 @@ def bind_script(request: Request, name: str, body: dict):
                        "lecture_lines": s.get("lines", []), "animations": []}
                       for s in script["sections"]]},
         ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"ok": True, "sections": n_script}
+    # 软警告:讲稿行数 vs 代码 LINE_FRAMES 条数(无常量的自由代码不比对)
+    warnings = []
+    for s in script["sections"]:
+        code_file = _section_code_file(d, _outline(d).get("engine", "manim"), s["id"])
+        if not code_file.exists():
+            continue
+        m = re.search(r"LINE_FRAMES\s*=\s*\[([^\]]*)\]", code_file.read_text(encoding="utf-8"))
+        if not m:
+            continue
+        n_frames = len([x for x in m.group(1).split(",") if x.strip()])
+        n_lines = len(s.get("lines", []))
+        if n_frames != n_lines:
+            warnings.append(f"{s['id']}: 讲稿 {n_lines} 行 vs LINE_FRAMES {n_frames} 条,行级时间轴将不对齐")
+    return {"ok": True, "sections": n_script, "warnings": warnings}
