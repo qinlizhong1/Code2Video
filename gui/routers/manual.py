@@ -102,3 +102,141 @@ def case_detail(request: Request, name: str):
         for p in _section_files(d)
     ]
     return info
+
+
+SID_RE = re.compile(r"^section_(\d+)$")
+
+
+def _section_code_file(d: Path, engine: str, sid: str) -> Path:
+    ext = ".tsx" if engine == "remotion" else ".py"
+    return d / f"{sid}{ext}"
+
+
+def _lint(code: str, sid: str) -> dict:
+    n = SID_RE.match(sid).group(1)
+    return {
+        "scene_ok": f"Section{n}Scene" in code,
+        "has_line_frames": "LINE_FRAMES" in code,
+    }
+
+
+def _template(engine: str, n: int) -> str:
+    if engine == "remotion":
+        return f'''import React from "react";
+import {{ Composition, registerRoot }} from "remotion";
+import {{ Teach, useTeach, Label }} from "./skeleton";
+
+const LINES = ["第 {n} 节口播,替换为你的讲稿行"];
+const LINE_FRAMES = [90];
+const FRAME_END = 99;
+
+const Section{n}Scene = () => {{
+  useTeach(LINE_FRAMES);
+  return (
+    <Teach title="第 {n} 节" lines={{LINES}}>
+      <Label x={{420}} y={{240}} text="第 {n} 节" />
+    </Teach>
+  );
+}};
+
+registerRoot(() => (
+  <Composition id="Section{n}Scene" component={{Section{n}Scene}}
+    width={{854}} height={{480}} fps={{15}} durationInFrames={{FRAME_END}} />
+));
+'''
+    if engine == "blender":
+        return f'''LINE_FRAMES = [90]
+FRAME_END = 99
+
+import math
+import os
+import bpy
+
+scene = bpy.context.scene
+
+cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+cam.location = (0, -6, 1)
+cam.rotation_euler = (math.pi / 2, 0, 0)
+scene.collection.objects.link(cam)
+scene.camera = cam
+
+txt = bpy.data.objects.new("Txt", bpy.data.curves.new("Txt", type="FONT"))
+txt.data.body = "第 {n} 节"
+txt.rotation_euler.x = math.pi / 2  # FONT 默认朝 +Z,正面相机必须翻转
+txt.location = (0, 0, 1)
+scene.collection.objects.link(txt)
+
+out = "media/videos/section_{n}/480p15/Section{n}Scene.mp4"
+os.makedirs(os.path.dirname(out), exist_ok=True)
+scene.frame_start = 0
+scene.frame_end = FRAME_END
+scene.render.engine = "BLENDER_EEVEE"  # 5.x 引擎名无 _NEXT
+scene.render.image_settings.media_type = "VIDEO"  # 必须先于 file_format
+scene.render.image_settings.file_format = "FFMPEG"
+scene.render.filepath = out
+'''
+    return f'''LINE_FRAMES = [90]
+FRAME_END = 99
+
+from manim import *
+
+
+class Section{n}Scene(Scene):
+    def construct(self):
+        t = Text("第 {n} 节", font="PingFang SC", color="#FFD700")
+        self.play(Write(t), run_time=1)
+        self.wait(2)
+'''
+
+
+@router.put("/cases/{name}/sections/{sid}")
+def put_section(request: Request, name: str, sid: str, body: dict):
+    d = _case_dir(request, name)
+    if not d.exists():
+        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
+    if not SID_RE.match(sid):
+        raise HTTPException(status_code=422, detail=f"非法节 id: {sid!r}(须形如 section_1)")
+    code = body.get("code")
+    if not isinstance(code, str):
+        raise HTTPException(status_code=422, detail="code 必填")
+    f = _section_code_file(d, _outline(d).get("engine", "manim"), sid)
+    f.write_text(code, encoding="utf-8")
+    return {"ok": True, "file": f.name, "lint": _lint(code, sid)}
+
+
+@router.post("/cases/{name}/sections")
+def add_section(request: Request, name: str):
+    d = _case_dir(request, name)
+    if not d.exists():
+        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
+    nums = [int(m.group(1)) for p in _section_files(d)
+            if (m := SID_RE.match(p.stem))]
+    n = max(nums, default=0) + 1
+    sid = f"section_{n}"
+    f = _section_code_file(d, _outline(d).get("engine", "manim"), sid)
+    f.write_text(_template(_outline(d).get("engine", "manim"), n), encoding="utf-8")
+    return {"id": sid, "file": f.name}
+
+
+@router.delete("/cases/{name}/sections/{sid}")
+def delete_section(request: Request, name: str, sid: str):
+    d = _case_dir(request, name)
+    if not d.exists():
+        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
+    if not SID_RE.match(sid):
+        raise HTTPException(status_code=422, detail=f"非法节 id: {sid!r}")
+    removed = False
+    for f in d.glob(f"{sid}.*"):
+        f.unlink()
+        removed = True
+    if not removed:
+        raise HTTPException(status_code=404, detail=f"节不存在: {sid}")
+    sb = d / "storyboard.json"
+    if sb.exists():
+        try:
+            data = json.loads(sb.read_text(encoding="utf-8"))
+            data["sections"] = [s for s in data.get("sections", []) if s.get("id") != sid]
+            sb.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except json.JSONDecodeError:
+            pass
+    return {"ok": True}
