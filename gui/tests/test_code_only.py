@@ -161,3 +161,23 @@ def test_code_only_synthesizes_storyboard_when_absent(tmp_path, monkeypatch):
     assert video.exists()
     sb = json.loads((tmp_path / "storyboard.json").read_text(encoding="utf-8"))
     assert [s["id"] for s in sb["sections"]] == ["section_1", "section_2", "section_10"]
+
+
+def test_cli_code_only_args(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["agent.py", "--code_only", "--case_dir", "/tmp/c",
+                                      "--engine", "remotion", "--force_code_render"])
+    a = agent_mod.build_and_parse_args()
+    assert a.code_only is True and a.force_code_render is True
+
+
+def test_validate_code_only_args_mutual_exclusion():
+    import argparse, pytest
+    ns = argparse.Namespace(code_only=True, script_file="x.json",
+                            regen_section=None, retime_section=None, case_dir="/tmp")
+    with pytest.raises(SystemExit, match="互斥|script_file"):
+        agent_mod.validate_code_only_args(ns)
+    ns.script_file = None
+    agent_mod.validate_code_only_args(ns)          # 合法组合不抛
+    ns.case_dir = None
+    with pytest.raises(SystemExit, match="case_dir"):
+        agent_mod.validate_code_only_args(ns)

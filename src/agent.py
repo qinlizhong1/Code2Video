@@ -293,6 +293,19 @@ def check_engine(engine: str):
             raise SystemExit(2)
 
 
+def validate_code_only_args(args) -> None:
+    """--code_only 守卫:与其余生成模式互斥(script_file 会删手工代码),且必须给 case_dir。"""
+    if not getattr(args, "code_only", False):
+        return
+    clash = [flag for flag, val in (("--script_file", args.script_file),
+                                    ("--regen_section", args.regen_section),
+                                    ("--retime_section", args.retime_section)) if val]
+    if clash:
+        raise SystemExit(f"❌ --code_only 与 {' '.join(clash)} 互斥(脚本模式会删手工 section 代码)")
+    if not args.case_dir:
+        raise SystemExit("❌ --code_only 需要 --case_dir(内含手工 section 代码)")
+
+
 def clear_stale_output(output_dir, section_id: str, scene_name: str) -> list:
     """渲染前删除旧产物,防止失败渲染被旧 mp4 冒充(blender 脚本异常时退出码可能为 0)。"""
     removed = []
@@ -1625,7 +1638,9 @@ def build_and_parse_args():
     parser.add_argument("--instruction", type=str, default=None, help="human review instruction injected into regen codegen prompt")
     parser.add_argument("--retime_section", type=str, default=None, help="re-render one section with new LINE_FRAMES (no LLM); e.g. section_5")
     parser.add_argument("--line_frames", type=str, default=None, help="comma-separated per-line frames for --retime_section, e.g. 30,40,50")
-    parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section/--retime_section")
+    parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section/--retime_section/--code_only")
+    parser.add_argument("--code_only", action="store_true", help="手工代码直渲(渲染+合并无声片,零 LLM)")
+    parser.add_argument("--force_code_render", action="store_true", help="code_only 忽略增量全量重渲")
     parser.add_argument("--engine", choices=["manim", "blender", "remotion"], default="manim", help="rendering engine for section code + render loop")
     parser.add_argument("--lecture_panel", action="store_true", help="显示左侧讲义栏(默认纯净模式:无讲义栏,动画居中全屏)")
     parser.add_argument("--max_semantic_rewrites", type=int, default=2, help="语义不符时的最大重写次数(重写后复检)")
@@ -1702,6 +1717,37 @@ if __name__ == "__main__":
         except ValueError as e:
             print(f"❌ {e}")
             raise SystemExit(2)
+        raise SystemExit(0)
+
+    if args.code_only:
+        import sys as _sys
+
+        validate_code_only_args(args)
+        check_engine(args.engine)
+
+        from gpt_request import request_claude_token
+
+        # 直接以 venv 解释器启动时 PATH 里没有 manim/ffmpeg,补上
+        # (不 resolve:python 是指向 uv 托管解释器的符号链接,resolve 会跳到别处)
+        _venv_bin = Path(os.path.abspath(_sys.executable)).parent
+        os.environ["PATH"] = f"{_venv_bin}{os.pathsep}{os.environ.get('PATH', '')}"
+
+        case_dir = Path(args.case_dir).resolve() if args.case_dir else None
+        if not case_dir or not case_dir.exists():
+            raise SystemExit(f"case dir not found: {args.case_dir}")
+        cfg = RunConfig(api=request_claude_token, use_feedback=False, use_assets=False,
+                        engine=args.engine, clean_mode=not args.lecture_panel)
+        inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
+        stray_dir = inst.output_dir
+        inst.output_dir = case_dir
+        if stray_dir != case_dir and stray_dir.exists() and not any(stray_dir.iterdir()):
+            stray_dir.rmdir()
+        try:
+            video = inst.code_only_run(force=args.force_code_render)
+        except (ValueError, RuntimeError) as e:
+            print(f"❌ {e}")
+            raise SystemExit(2)
+        print(f"✅ [code_only] 无声片: {video}")
         raise SystemExit(0)
 
     api, folder_name = get_api_and_output(args.API)
