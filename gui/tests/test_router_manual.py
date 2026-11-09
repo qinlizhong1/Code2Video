@@ -85,3 +85,34 @@ def test_delete_section_syncs_storyboard(client, tmp_path):
     assert not (tmp_path / "HAND/demo/section_1.py").exists()
     ids = [s["id"] for s in json.loads(sb.read_text())["sections"]]
     assert ids == ["section_2"]                              # storyboard 同步移除
+
+
+def _mk_script(client, tmp_path, name="s1", n=1):
+    import json
+    data = {"topic": "T", "sections": [
+        {"id": f"section_{i+1}", "title": f"节{i+1}", "lines": [f"第{i+1}节口播"]} for i in range(n)]}
+    (tmp_path / "scripts" / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+def test_bind_writes_narration_and_storyboard(client, tmp_path):
+    _mk(client); _mk_script(client, tmp_path)
+    client.post("/api/manual/cases/demo/sections")          # 加 1 节代码,与 1 节讲稿对齐
+    r = client.post("/api/manual/cases/demo/bind", json={"script_name": "s1.json"})
+    assert r.status_code == 200 and r.json()["sections"] == 1
+    import json
+    assert json.loads((tmp_path / "HAND/demo/narration_script.json").read_text())["sections"][0]["lines"] == ["第1节口播"]
+    sb = json.loads((tmp_path / "HAND/demo/storyboard.json").read_text())
+    assert sb["sections"][0]["lecture_lines"] == ["第1节口播"] and sb["sections"][0]["animations"] == []
+
+
+def test_bind_mismatch_no_partial_write(client, tmp_path):
+    _mk(client); _mk_script(client, tmp_path, n=3)          # 3 节稿 vs 0 代码节
+    r = client.post("/api/manual/cases/demo/bind", json={"script_name": "s1.json"})
+    assert r.status_code == 422
+    assert not (tmp_path / "HAND/demo/narration_script.json").exists()
+    assert not (tmp_path / "HAND/demo/storyboard.json").exists()
+
+
+def test_bind_unknown_script(client):
+    _mk(client)
+    assert client.post("/api/manual/cases/demo/bind", json={"script_name": "ghost.json"}).status_code == 422

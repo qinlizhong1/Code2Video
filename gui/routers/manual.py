@@ -6,6 +6,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 
+from scripts_store import InvalidScriptError, load_script
+
 router = APIRouter(prefix="/api/manual", tags=["manual"])
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_\-一-鿿]{1,64}$")
@@ -240,3 +242,29 @@ def delete_section(request: Request, name: str, sid: str):
         except json.JSONDecodeError:
             pass
     return {"ok": True}
+
+
+@router.post("/cases/{name}/bind")
+def bind_script(request: Request, name: str, body: dict):
+    d = _case_dir(request, name)
+    if not d.exists():
+        raise HTTPException(status_code=404, detail=f"case 不存在: {name}")
+    script_name = body.get("script_name")
+    try:
+        script = load_script(Path(request.app.state.store_dir), script_name)
+    except InvalidScriptError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    n_code = len(_section_files(d))
+    n_script = len(script["sections"])
+    if n_script != n_code:
+        raise HTTPException(
+            status_code=422,
+            detail=f"讲稿 {n_script} 节 vs 代码 {n_code} 节,请先加/删节对齐后再绑定")
+    (d / "narration_script.json").write_text(
+        json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    (d / "storyboard.json").write_text(json.dumps(
+        {"sections": [{"id": s["id"], "title": s.get("title", s["id"]),
+                       "lecture_lines": s.get("lines", []), "animations": []}
+                      for s in script["sections"]]},
+        ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"ok": True, "sections": n_script}
