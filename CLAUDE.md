@@ -57,6 +57,7 @@ python agent.py --regen_section section_5 --case_dir "CASES/P/0-x" --no_feedback
 - 文件名:SRT/成片文件名不能带半角冒号(ffmpeg subtitles 滤镜分隔符);`utils.topic_to_safe_name` 白名单含 CJK
 - macOS multiprocessing 是 **spawn**:子进程不执行 `__main__` 块,不能依赖其全局变量(上游 `api` NameError bug 即源于此,已修)
 - 测试 TestClient 会在客户端归一化 `../`——路径护栏的越界测试要直接调用护栏函数
+- **GUI 改任何带 `?v=` 的静态资源(app.js/组件 js)必须同步 bump `index.html` 的版本号**,否则浏览器拿缓存旧 JS(index.html 本身已 no-cache,但资源 URL 不变就命中缓存;已三次踩);hash 路由带查询串(`#/manual?case=…`)时 view 解析要 `split("?")[0]`
 - 后处理直跑时若不激活 venv,PATH 里没有 manim:以 venv python 直启 agent.py 的入口已自动补 PATH,别用 resolve()
 - **Blender 5.x 三坑**(改 blender_base.py 前必读,注释里也有):`image_settings.media_type='VIDEO'` 必须先于 `file_format='FFMPEG'`;引擎标识 `BLENDER_EEVEE`(无 _NEXT);FONT 文本默认朝 +Z,正面相机必须 `rotation_euler.x=π/2`
 
