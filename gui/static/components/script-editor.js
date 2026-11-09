@@ -156,7 +156,7 @@ const ScriptEditor = {
 
     function addSection() {
       const n = script.value.sections.length + 1;
-      script.value.sections.push({ id: "section_" + n, title: "新节", lines: [""] });
+      script.value.sections.push({ id: "section_" + n, title: "新节", lines: ["(写下口播)"] });
       activeIdx.value = script.value.sections.length - 1;
       touch(); Vue.nextTick(bindSortables);
     }
@@ -186,7 +186,7 @@ const ScriptEditor = {
       activeIdx.value = i - 1;
       touch(); renumber(); Vue.nextTick(bindSortables);
     }
-    function addLine() { sec.value.lines.push(""); touch(); Vue.nextTick(bindSortables); }
+    function addLine() { sec.value.lines.push("(写下口播)"); touch(); Vue.nextTick(bindSortables); }
     function delLine(i) { sec.value.lines.splice(i, 1); touch(); }
     function moveLine(i, d) {
       const j = i + d;
