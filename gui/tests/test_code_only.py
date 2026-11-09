@@ -181,3 +181,24 @@ def test_validate_code_only_args_mutual_exclusion():
     ns.case_dir = None
     with pytest.raises(SystemExit, match="case_dir"):
         agent_mod.validate_code_only_args(ns)
+
+
+def test_code_only_empty_storyboard_fails_fast(tmp_path):
+    """空 sections 的 storyboard 应在编排期报清楚,而非跑到 ffmpeg 合并才报错。"""
+    import pytest
+    inst = _inst(tmp_path)
+    (tmp_path / "section_1.py").unlink(); (tmp_path / "section_2.py").unlink()  # 无代码文件也不该走到合并
+    (tmp_path / "storyboard.json").write_text('{"sections": []}', encoding="utf-8")
+    with pytest.raises(ValueError, match="sections|没有节"):
+        inst.code_only_run()
+
+
+def test_merge_silent_escapes_single_quote(tmp_path, monkeypatch):
+    """concat 清单中的单引号必须转义,否则 ffmpeg 解析破格式。"""
+    q = tmp_path / "a'b.mp4"; q.write_bytes(b"v")
+    def fake_run(cmd, **kw):
+        Path(cmd[-1]).write_bytes(b"m"); return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+    monkeypatch.setattr(agent_mod.subprocess, "run", fake_run)
+    agent_mod.merge_silent(tmp_path, [q], "t")
+    line = (tmp_path / "video_list_code_only.txt").read_text(encoding="utf-8").strip()
+    assert line == "file 'a'\\''b.mp4'"

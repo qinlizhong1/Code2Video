@@ -185,7 +185,8 @@ def merge_silent(output_dir, ordered_videos: list, topic: str) -> Path:
     list_file = output_dir / "video_list_code_only.txt"
     with open(list_file, "w", encoding="utf-8") as f:
         for p in ordered_videos:
-            f.write(f"file '{str(p).replace(f'{output_dir}/', '')}'\n")
+            rel = str(p).replace(f"{output_dir}/", "").replace("'", "'\\''")
+            f.write(f"file '{rel}'\n")
     out = output_dir / f"{topic_to_safe_name(topic)}_silent.mp4"
     result = subprocess.run(
         ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(list_file), "-c", "copy", str(out)],
@@ -1292,6 +1293,8 @@ class TeachingVideoAgent:
                 raise ValueError(f"case 目录没有 section_*.py/.tsx: {self.output_dir}")
             storyboard_path.write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), encoding="utf-8")
             print(f"🎬 [code_only] 已从代码文件合成 storyboard({len(storyboard['sections'])} 节)")
+        if not storyboard.get("sections"):
+            raise ValueError(f"🎬 [code_only] {storyboard_path.name} sections 为空(没有节),无事可渲")
         sections = [Section(id=s["id"], title=s.get("title", s["id"]),
                             lecture_lines=s.get("lecture_lines", []), animations=s.get("animations", []))
                     for s in storyboard["sections"]]
