@@ -202,3 +202,35 @@ def test_merge_silent_escapes_single_quote(tmp_path, monkeypatch):
     agent_mod.merge_silent(tmp_path, [q], "t")
     line = (tmp_path / "video_list_code_only.txt").read_text(encoding="utf-8").strip()
     assert line == "file 'a'\\''b.mp4'"
+
+
+def test_code_only_writes_outline_when_absent(tmp_path, monkeypatch):
+    """postprocess 硬依赖 outline.json 取 topic;code_only 应替手工 case 补一份最小的。"""
+    inst = _inst(tmp_path)
+    def fake_run(cmd, **kw):
+        if cmd[0] == "ffmpeg":
+            Path(cmd[-1]).write_bytes(b"m"); return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+        sid = Path(cmd[2]).stem
+        out = tmp_path / "media/videos" / sid / "480p15" / f"{sid.title().replace('_','')}Scene.mp4"
+        out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"v")
+        return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+    monkeypatch.setattr(agent_mod.subprocess, "run", fake_run)
+    video = inst.code_only_run()
+    outline = json.loads((tmp_path / "outline.json").read_text(encoding="utf-8"))
+    assert outline["topic"] == tmp_path.name and video.name.startswith(tmp_path.name)
+
+
+def test_code_only_preserves_existing_outline(tmp_path, monkeypatch):
+    (tmp_path / "outline.json").write_text('{"topic": "已有主题"}', encoding="utf-8")
+    inst = _inst(tmp_path)
+    def fake_run(cmd, **kw):
+        if cmd[0] == "ffmpeg":
+            Path(cmd[-1]).write_bytes(b"m"); return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+        sid = Path(cmd[2]).stem
+        out = tmp_path / "media/videos" / sid / "480p15" / f"{sid.title().replace('_','')}Scene.mp4"
+        out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"v")
+        return type("R", (), {"returncode": 0, "stderr": "", "stdout": ""})()
+    monkeypatch.setattr(agent_mod.subprocess, "run", fake_run)
+    video = inst.code_only_run()
+    assert "已有主题" in video.name
+    assert json.loads((tmp_path / "outline.json").read_text(encoding="utf-8"))["topic"] == "已有主题"

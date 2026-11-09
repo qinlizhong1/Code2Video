@@ -1343,6 +1343,9 @@ class TeachingVideoAgent:
                 topic = json.loads(outline_path.read_text(encoding="utf-8")).get("topic") or topic
             except json.JSONDecodeError:
                 pass
+        else:
+            # postprocess 硬依赖 outline.json 取 topic 命名成片;手工 case 没有就补最小的
+            outline_path.write_text(json.dumps({"topic": topic}, ensure_ascii=False, indent=2), encoding="utf-8")
         return merge_silent(self.output_dir, [self.section_videos[s.id] for s in sections], topic)
 
     def _code_only_timeline(self, section: Section, code_file: Path, video: Path) -> None:
