@@ -36,10 +36,12 @@ def create_app(jobs=None, store_dir: Path = None, cases_root: Path = None) -> Fa
     # API routers must be registered before the catch-all static mount (Starlette matches in order)
     from routers.cases import router as cases_router
     from routers.jobs import router as jobs_router
+    from routers.manual import router as manual_router
     from routers.scripts import router as scripts_router
     from routers.settings import router as settings_router
     app.include_router(jobs_router)
     app.include_router(cases_router)
+    app.include_router(manual_router)
     app.include_router(scripts_router)
     app.include_router(settings_router)
 
