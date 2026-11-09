@@ -175,3 +175,27 @@ def test_review_frames_endpoint(client, tmp_path):
     for row in rows:
         p = tmp_path / "CASES" / row["frame_rel"]
         assert p.exists() and p.stat().st_size > 1000
+
+
+def test_code_only_job_cmd(client, tmp_path):
+    hand = tmp_path / "CASES" / "HAND" / "demo"
+    hand.mkdir(parents=True)
+    (hand / "outline.json").write_text('{"topic": "T", "engine": "remotion"}', encoding="utf-8")
+    r = client.post("/api/jobs/code_only", json={"case_dir": "HAND/demo", "force": True})
+    assert r.status_code == 200
+    call = client.app.state.fake.calls[0]
+    cmd = call["cmd"]
+    assert cmd[1:4] == ["agent.py", "--code_only", "--case_dir"]
+    assert cmd[4].endswith("HAND/demo")
+    assert cmd[cmd.index("--engine") + 1] == "remotion"
+    assert "--force_code_render" in cmd and call["mutex"] == "pipeline"
+
+
+def test_code_only_job_defaults_and_404(client, tmp_path):
+    hand = tmp_path / "CASES" / "HAND" / "demo"
+    hand.mkdir(parents=True)
+    (hand / "outline.json").write_text('{"topic": "T"}', encoding="utf-8")  # 无 engine 键
+    r = client.post("/api/jobs/code_only", json={"case_dir": "HAND/demo"})
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    assert cmd[cmd.index("--engine") + 1] == "manim" and "--force_code_render" not in cmd
+    assert client.post("/api/jobs/code_only", json={"case_dir": "HAND/ghost"}).status_code == 404

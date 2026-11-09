@@ -63,6 +63,33 @@ def start_postprocess(request: Request, body: dict):
     return {"job_id": job_id}
 
 
+@router.post("/code_only")
+def start_code_only(request: Request, body: dict):
+    case = _resolve_case(request, body["case_dir"])
+    case_path = Path(case)
+    if not case_path.exists():
+        raise HTTPException(status_code=404, detail=f"case 不存在: {body['case_dir']}")
+    engine = "manim"
+    outline = case_path / "outline.json"
+    if outline.exists():
+        try:
+            engine = json.loads(outline.read_text(encoding="utf-8")).get("engine") or "manim"
+        except json.JSONDecodeError:
+            pass
+    cmd = [
+        request.app.state.venv_py, "agent.py",
+        "--code_only", "--case_dir", case,
+        "--engine", engine,
+    ]
+    if body.get("force"):
+        cmd += ["--force_code_render"]
+    try:
+        job_id = _jobs(request).start("code_only", cmd, mutex="pipeline")
+    except MutexHeldError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"job_id": job_id}
+
+
 @router.post("/retime")
 def start_retime(request: Request, body: dict):
     case = _resolve_case(request, body["case_dir"])
