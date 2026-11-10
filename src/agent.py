@@ -957,6 +957,17 @@ class TeachingVideoAgent:
                 continue
 
     def _section_narration_lines(self, section: Section) -> list:
+        # --parallel spawn 子进程实例不带 narration_script(get_serializable_state 不含),
+        # 惰性从 case 内权威拷贝加载,否则预算回退 storyboard 要点(半长)致音画脱节
+        if getattr(self, "narration_script", None) is None:
+            p = getattr(self, "output_dir", None)
+            if p:
+                ns = Path(p) / "narration_script.json"
+                if ns.exists():
+                    try:
+                        self.narration_script = json.loads(ns.read_text(encoding="utf-8"))
+                    except json.JSONDecodeError:
+                        pass
         if getattr(self, "narration_script", None):
             for s in self.narration_script.get("sections", []):
                 if s.get("id") == section.id and s.get("lines"):

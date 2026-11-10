@@ -113,3 +113,20 @@ def test_section_timing_keeps_override_when_tts_fails(tmp_path, monkeypatch):
     frames, _ = inst.section_timing(
         type("S", (), {"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], "animations": []})())
     assert frames == [50, 48]                          # 对账失败不破坏 override 权威
+
+
+def test_section_narration_lines_loads_case_script_for_worker(tmp_path):
+    """--parallel spawn 子进程实例无 narration_script:应从 case 目录惰性加载,
+    否则预算回退 storyboard 要点(半长)致音画脱节。"""
+    import json
+    inst = TeachingVideoAgent.__new__(TeachingVideoAgent)
+    inst.cfg = RunConfig(); inst.output_dir = tmp_path
+    inst.narration_script = None            # worker 子进程的真实状态
+    (tmp_path / "narration_script.json").write_text(json.dumps(
+        {"topic": "t", "sections": [{"id": "section_1", "title": "一",
+         "lines": ["当 CPU 需要读取一个数据时,它会首先检查 L1 Cache。"]}]}, ensure_ascii=False))
+    sec = type("S", (), {"id": "section_1", "title": "一",
+                         "lecture_lines": ["CPU 查 L1(要点)"], "animations": []})()
+    got = inst._section_narration_lines(sec)
+    assert got == ["当 CPU 需要读取一个数据时,它会首先检查 L1 Cache。"]   # 全句,非要点
+    assert inst.narration_script is not None                                 # 已加载并缓存
