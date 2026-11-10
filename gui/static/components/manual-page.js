@@ -58,7 +58,13 @@ const ManualPage = {
       <!-- 左:讲稿 -->
       <div class="outline-col" style="width:340px;min-width:280px">
         <div class="card" style="flex:1;overflow:auto">
-          <h3 style="margin:0 0 8px;font-size:15px">讲稿</h3>
+          <div class="row" style="margin-bottom:8px">
+            <h3 style="margin:0;font-size:15px">讲稿</h3>
+            <button v-if="narration" class="primary" style="margin-left:auto" @click="saveNarration">💾 保存讲稿</button>
+          </div>
+          <div v-if="narration" class="muted" style="margin-bottom:6px">
+            {{ narration.topic }}(改后保存 → 重新配音生效)<span v-if="narrSavedMsg"> · {{ narrSavedMsg }}</span>
+          </div>
           <div v-if="detail.structural" class="row" style="margin-bottom:10px;flex-wrap:wrap">
             <select v-model="pickScript" style="flex:1">
               <option value="" disabled>选择讲稿…</option>
@@ -67,18 +73,23 @@ const ManualPage = {
             <button @click="bind" :disabled="!pickScript">{{ detail.bound_topic ? '重绑' : '绑定' }}</button>
           </div>
           <div v-if="narration">
-            <div class="muted" style="margin-bottom:6px">{{ narration.topic }}(出片用快照,只读;改稿走 讲稿工作台→重新绑定)</div>
             <div v-for="(s, i) in narration.sections" :key="i" class="card"
                  style="margin-bottom:8px;padding:8px;cursor:pointer"
                  :class="{'sec-active': selectedSec===s.id}"
                  @click="selectSec(s.id)">
-              <div class="row"><b style="font-size:13px">{{ i+1 }}. {{ s.title }}</b><span class="meta muted" style="margin-left:auto">{{ s.lines.length }}行</span></div>
-              <div v-for="(ln, j) in s.lines" :key="j" class="narr-line"
-                   :class="{'line-active': selectedLine===s.id+'/'+j}"
-                   @click.stop="selectLine(s.id, j)"
-                   :title="'点击联动右侧该行代码' + (framesOf(s.id, j) != null ? '(' + framesOf(s.id, j) + '帧)' : '')">
-                {{ ln }}<span v-if="framesOf(s.id, j) != null" class="meta muted" style="margin-left:6px">{{ framesOf(s.id, j) }}帧</span>
+              <div class="row">
+                <input v-model="s.title" @click.stop style="flex:1;font-weight:600;font-size:13px;border:none;background:transparent">
+                <span class="meta muted">{{ s.lines.length }}行</span>
               </div>
+              <div v-for="(ln, j) in s.lines" :key="j" class="row" style="align-items:flex-start;gap:4px;margin-top:4px"
+                   :class="{'line-active': selectedLine===s.id+'/'+j}">
+                <button :title="'联动右侧该行代码' + (framesOf(s.id, j) != null ? '(' + framesOf(s.id, j) + '帧)' : '')"
+                        @click.stop="selectLine(s.id, j)" style="padding:0 5px">▶</button>
+                <textarea v-model="s.lines[j]" rows="1" @click.stop
+                          style="flex:1;font-size:12px;min-height:26px"></textarea>
+                <button class="danger" @click.stop="s.lines.splice(j, 1)" title="删行" style="padding:0 5px">✕</button>
+              </div>
+              <button @click.stop="s.lines.push('(写下口播)')" style="margin-top:4px;font-size:12px">+ 行</button>
             </div>
           </div>
           <div v-else class="muted">{{ detail.structural ? '未绑定讲稿:从上方选择一份(节数须与代码一致)' : '该 case 无讲稿快照' }}</div>
@@ -146,6 +157,21 @@ const ManualPage = {
     const showProds = ref(false);
     const selectedSec = ref(null);
     const selectedLine = ref(null);
+    const narrSavedMsg = ref("");
+
+    async function saveNarration() {
+      const r = await fetch(`/api/manual/cases/${encodeURIComponent(cur.value.prefix)}/${encodeURIComponent(cur.value.name)}/narration`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(narration.value),
+      });
+      if (!r.ok) { alert("保存失败: " + (await r.json()).detail); return; }
+      const data = await r.json();
+      if (data.warnings && data.warnings.length) {
+        alert("已保存,但行数不匹配(行级时间轴将不对齐,可改代码顶部 LINE_FRAMES 校准):\n" + data.warnings.join("\n"));
+      }
+      narrSavedMsg.value = "已保存 " + new Date().toLocaleTimeString() + "(重新配音生效)";
+      await refresh();
+    }
 
     function selectSec(secId) {
       selectedSec.value = secId;
@@ -324,7 +350,7 @@ const ManualPage = {
     });
 
     return { cases, cur, detail, narration, scripts, pickScript, draft, engines, job, forceRender, showProds,
-             selectedSec, selectedLine, framesOf,
+             selectedSec, selectedLine, framesOf, narrSavedMsg, saveNarration,
              rel, lintText, back, create, open, saveSection, addSection, delSection, bind, render, voice,
              selectSec, selectLine };
   },

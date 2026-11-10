@@ -193,3 +193,41 @@ def test_narrations_index_and_read(client, tmp_path):
     snap = client.get("/api/manual/cases/GEN_CLAUDE/0-x/narration").json()
     assert snap["sections"][0]["lines"] == ["a", "b"]
     assert client.get("/api/manual/cases/HAND/no-such/narration").status_code == 404
+
+
+def test_put_narration_saves_and_syncs_storyboard(client, tmp_path):
+    import json
+    _mk(client)
+    client.post("/api/manual/cases/HAND/demo/sections")
+    sb = tmp_path / "HAND/demo/storyboard.json"
+    sb.write_text(json.dumps({"sections": [
+        {"id": "section_1", "title": "旧题", "lecture_lines": ["旧行"], "animations": ["a"]}]},
+        ensure_ascii=False), encoding="utf-8")
+    r = client.put("/api/manual/cases/HAND/demo/narration", json={
+        "topic": "新主题",
+        "sections": [{"id": "section_1", "title": "新题", "lines": ["唯一一行"]}]})
+    assert r.status_code == 200 and r.json()["warnings"] == []   # 1 行 vs 模板 [90] 匹配
+    ns = json.loads((tmp_path / "HAND/demo/narration_script.json").read_text(encoding="utf-8"))
+    assert ns["sections"][0]["lines"] == ["唯一一行"] and ns["topic"] == "新主题"
+    s2 = json.loads(sb.read_text(encoding="utf-8"))
+    assert s2["sections"][0]["lecture_lines"] == ["唯一一行"]   # storyboard 同步
+    assert s2["sections"][0]["animations"] == ["a"]             # 动画等结构不动
+
+
+def test_put_narration_warns_line_mismatch(client, tmp_path):
+    import json
+    _mk(client)
+    client.post("/api/manual/cases/HAND/demo/sections")
+    r = client.put("/api/manual/cases/HAND/demo/narration", json={
+        "topic": "T", "sections": [{"id": "section_1", "title": "一", "lines": ["行一", "行二"]}]})
+    assert r.status_code == 200
+    assert any("section_1" in w for w in r.json()["warnings"])
+
+
+def test_put_narration_rejects_empty_line(client, tmp_path):
+    import json
+    _mk(client)
+    r = client.put("/api/manual/cases/HAND/demo/narration", json={
+        "topic": "T", "sections": [{"id": "section_1", "title": "一", "lines": [""]}]})
+    assert r.status_code == 422
+    assert not (tmp_path / "HAND/demo/narration_script.json").exists()

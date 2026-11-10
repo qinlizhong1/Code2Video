@@ -294,6 +294,23 @@ def delete_section(request: Request, prefix: str, name: str, sid: str):
     return {"ok": True}
 
 
+def _line_count_warnings(d: Path, sections: list) -> list:
+    """软警告:讲稿行数 vs 代码 LINE_FRAMES 条数(无常量的自由代码不比对)。"""
+    warnings = []
+    for s in sections:
+        code_file = _section_code_file(d, _outline(d).get("engine", "manim"), s["id"])
+        if not code_file.exists():
+            continue
+        m = re.search(r"LINE_FRAMES\s*=\s*\[([^\]]*)\]", code_file.read_text(encoding="utf-8"))
+        if not m:
+            continue
+        n_frames = len([x for x in m.group(1).split(",") if x.strip()])
+        n_lines = len(s.get("lines", []))
+        if n_frames != n_lines:
+            warnings.append(f"{s['id']}: 讲稿 {n_lines} 行 vs LINE_FRAMES {n_frames} 条,行级时间轴将不对齐")
+    return warnings
+
+
 @router.post("/cases/{prefix}/{name}/bind")
 def bind_script(request: Request, prefix: str, name: str, body: dict):
     d = _case_dir(request, prefix, name)
@@ -317,17 +334,34 @@ def bind_script(request: Request, prefix: str, name: str, body: dict):
                        "lecture_lines": s.get("lines", []), "animations": []}
                       for s in script["sections"]]},
         ensure_ascii=False, indent=2), encoding="utf-8")
-    # 软警告:讲稿行数 vs 代码 LINE_FRAMES 条数(无常量的自由代码不比对)
-    warnings = []
-    for s in script["sections"]:
-        code_file = _section_code_file(d, _outline(d).get("engine", "manim"), s["id"])
-        if not code_file.exists():
-            continue
-        m = re.search(r"LINE_FRAMES\s*=\s*\[([^\]]*)\]", code_file.read_text(encoding="utf-8"))
-        if not m:
-            continue
-        n_frames = len([x for x in m.group(1).split(",") if x.strip()])
-        n_lines = len(s.get("lines", []))
-        if n_frames != n_lines:
-            warnings.append(f"{s['id']}: 讲稿 {n_lines} 行 vs LINE_FRAMES {n_frames} 条,行级时间轴将不对齐")
-    return {"ok": True, "sections": n_script, "warnings": warnings}
+    return {"ok": True, "sections": n_script, "warnings": _line_count_warnings(d, script["sections"])}
+
+
+@router.put("/cases/{prefix}/{name}/narration")
+def put_narration(request: Request, prefix: str, name: str, body: dict):
+    """编辑 case 讲稿快照(写 narration_script.json + 同步 storyboard 行/标题;改后需重新配音)。"""
+    d = _case_dir(request, prefix, name)
+    _require_exists(d)
+    sections = body.get("sections")
+    if not isinstance(sections, list) or not sections:
+        raise HTTPException(status_code=422, detail="sections 必须为非空数组")
+    for i, s in enumerate(sections):
+        if not isinstance(s, dict) or not s.get("id") or not isinstance(s.get("lines"), list) \
+                or not s["lines"] or not all(isinstance(l, str) and l.strip() for l in s["lines"]):
+            raise HTTPException(status_code=422, detail=f"第 {i + 1} 节缺少 id 或存在空行")
+    script = {"topic": body.get("topic") or name, "sections": sections}
+    (d / "narration_script.json").write_text(
+        json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+    sb_path = d / "storyboard.json"
+    if sb_path.exists():
+        try:
+            sb = json.loads(sb_path.read_text(encoding="utf-8"))
+            for sec in sb.get("sections", []):
+                hit = next((s for s in sections if s["id"] == sec.get("id")), None)
+                if hit:
+                    sec["title"] = hit.get("title", sec.get("title"))
+                    sec["lecture_lines"] = hit["lines"]
+            sb_path.write_text(json.dumps(sb, ensure_ascii=False, indent=2), encoding="utf-8")
+        except json.JSONDecodeError:
+            pass
+    return {"ok": True, "warnings": _line_count_warnings(d, sections)}
