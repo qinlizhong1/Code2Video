@@ -1,81 +1,109 @@
 const ManualPage = {
   template: `
-<div class="workbench">
-  <div class="outline-col">
-    <div class="card">
-      <h3 style="margin:0 0 10px;font-size:15px">新建代码 case</h3>
-      <div class="gen-form" style="flex-direction:column;align-items:stretch">
-        <input v-model="draft.name" placeholder="case 名,如:向量入门(英文/中文)">
-        <div style="display:flex;gap:12px;flex-wrap:wrap;margin:2px 0 8px">
-          <label v-for="e in engines" :key="e" style="display:flex;gap:4px;align-items:center">
-            <input type="radio" :value="e" v-model="draft.engine">{{ e }}
-          </label>
+<div>
+  <!-- ═══ 列表态:新建 + case 库 ═══ -->
+  <div class="workbench" v-if="!detail">
+    <div class="outline-col">
+      <div class="card">
+        <h3 style="margin:0 0 10px;font-size:15px">新建代码 case</h3>
+        <div class="gen-form" style="flex-direction:column;align-items:stretch">
+          <input v-model="draft.name" placeholder="case 名,如:向量入门(英文/中文)">
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin:2px 0 8px">
+            <label v-for="e in engines" :key="e" style="display:flex;gap:4px;align-items:center">
+              <input type="radio" :value="e" v-model="draft.engine">{{ e }}
+            </label>
+          </div>
+          <button class="primary" :disabled="!draft.name" @click="create">创建(落在 HAND)</button>
         </div>
-        <button class="primary" :disabled="!draft.name" @click="create">创建(落在 HAND)</button>
+      </div>
+
+      <div class="card" style="flex:1;overflow:auto">
+        <h3 style="margin:0 0 8px;font-size:15px">全部 case(作品代码档案)</h3>
+        <div v-for="c in cases" :key="c.prefix + '/' + c.name" class="script-list-item"
+             @click="open(c.prefix, c.name)">
+          <div>
+            <div>{{ c.name }}</div>
+            <div class="muted">{{ c.prefix }} · {{ c.bound_topic ? '稿: ' + c.bound_topic : '无讲稿' }}</div>
+          </div>
+          <div class="meta">{{ c.engine }} · {{ c.sections }}节</div>
+        </div>
+        <div v-if="!cases.length" class="muted">暂无 case</div>
       </div>
     </div>
-
-    <div class="card" style="flex:1;overflow:auto">
-      <h3 style="margin:0 0 8px;font-size:15px">全部 case(作品代码档案)</h3>
-      <div v-for="c in cases" :key="c.prefix + '/' + c.name" class="script-list-item"
-           :class="{active: cur && cur.prefix===c.prefix && cur.name===c.name}"
-           @click="open(c.prefix, c.name)">
-        <div>
-          <div>{{ c.name }}</div>
-          <div class="muted">{{ c.prefix }} · {{ c.bound_topic ? '稿: ' + c.bound_topic : '无讲稿' }}</div>
-        </div>
-        <div class="meta">{{ c.engine }} · {{ c.sections }}节</div>
+    <div class="detail-col">
+      <div class="card" style="text-align:center;padding:60px;color:#889">
+        点击左侧任意 case 进入工作页(左讲稿 · 右代码 · 下产物)
       </div>
-      <div v-if="!cases.length" class="muted">暂无 case</div>
     </div>
   </div>
 
-  <div class="detail-col" v-if="detail">
-    <div class="card" style="display:flex;align-items:center;gap:10px">
+  <!-- ═══ case 工作页:左讲稿 · 右代码 · 下产物 ═══ -->
+  <div v-else>
+    <div class="card" style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
+      <button @click="back">← 返回列表</button>
       <span class="tag">{{ detail.prefix }}</span>
       <b>{{ detail.name }}</b>
       <span class="tag">{{ detail.engine }}</span>
       <span class="tag">{{ detail.sections.length }} 节</span>
-      <span v-if="detail.bound_topic" class="tag">稿: {{ detail.bound_topic }}</span>
       <span v-if="!detail.structural" class="tag" title="生成管线 case:代码可改可渲,结构(加删节/绑定)由管线管理">只改码</span>
-      <div v-if="detail.structural" style="margin-left:auto" class="row">
-        <select v-model="pickScript">
-          <option value="" disabled>选择讲稿…</option>
-          <option v-for="s in scripts" :key="s.name" :value="s.name">{{ s.topic }}({{ s.sections }}节)</option>
-        </select>
-        <button @click="bind" :disabled="!pickScript">{{ detail.bound_topic ? '重新绑定' : '绑定讲稿' }}</button>
-      </div>
-    </div>
-
-    <div class="card" style="flex:1;overflow:auto">
-      <div v-for="s in detail.sections" :key="s.id" class="card" style="margin-bottom:12px">
-        <div class="row" style="margin-bottom:6px">
-          <b>{{ s.id }}</b>
-          <span class="muted" style="font-size:12px">{{ lintText(s) }}</span>
-          <button v-if="detail.structural" class="danger" style="margin-left:auto" @click="delSection(s)">删除节</button>
-        </div>
-        <textarea v-model="s.code" rows="12" spellcheck="false"
-                  style="width:100%;min-height:220px;font-family:ui-monospace,Menlo,monospace;font-size:12px"></textarea>
-        <div class="row" style="margin-top:6px">
-          <button class="primary" @click="saveSection(s)">保存本节</button>
-          <span class="muted" v-if="s.savedMsg">{{ s.savedMsg }}</span>
-        </div>
-      </div>
-      <div v-if="!detail.sections.length" class="muted">还没有节。</div>
-      <button v-if="detail.structural" @click="addSection">+ 加一节(按 {{ detail.engine }} 模板)</button>
-    </div>
-
-    <div class="card">
-      <div class="row">
+      <div style="margin-left:auto" class="row">
+        <label class="row" style="gap:4px" title="忽略 mtime 增量,全部节重渲"><input type="checkbox" v-model="forceRender">强制全渲</label>
         <button class="primary" :disabled="job || !detail.sections.length" @click="render">🎬 code_only 渲染</button>
-        <label class="row" style="gap:4px"><input type="checkbox" v-model="forceRender">强制全渲</label>
         <button :disabled="job || !detail.silent" @click="voice">🎙 配音 + 字幕</button>
         <span class="muted" v-if="job">{{ job.msg }}</span>
       </div>
-      <div v-if="job" class="muted" style="margin-top:4px">任务后台运行,关闭浏览器不影响。</div>
     </div>
 
-    <div class="card" v-if="detail.silent || detail.voiced">
+    <div class="workbench">
+      <!-- 左:讲稿 -->
+      <div class="outline-col" style="width:340px;min-width:280px">
+        <div class="card" style="flex:1;overflow:auto">
+          <h3 style="margin:0 0 8px;font-size:15px">讲稿</h3>
+          <div v-if="detail.structural" class="row" style="margin-bottom:10px;flex-wrap:wrap">
+            <select v-model="pickScript" style="flex:1">
+              <option value="" disabled>选择讲稿…</option>
+              <option v-for="s in scripts" :key="s.name" :value="s.name">{{ s.topic }}({{ s.sections }}节)</option>
+            </select>
+            <button @click="bind" :disabled="!pickScript">{{ detail.bound_topic ? '重绑' : '绑定' }}</button>
+          </div>
+          <div v-if="narration">
+            <div class="muted" style="margin-bottom:6px">{{ narration.topic }}(出片用快照,只读;改稿走 讲稿工作台→重新绑定)</div>
+            <div v-for="(s, i) in narration.sections" :key="i" class="card" style="margin-bottom:8px;padding:8px">
+              <div class="row"><b style="font-size:13px">{{ i+1 }}. {{ s.title }}</b><span class="meta muted" style="margin-left:auto">{{ s.lines.length }}行</span></div>
+              <div class="muted" style="margin-top:4px;white-space:pre-wrap;font-size:12px">{{ s.lines.join('\\n') }}</div>
+            </div>
+          </div>
+          <div v-else class="muted">{{ detail.structural ? '未绑定讲稿:从上方选择一份(节数须与代码一致)' : '该 case 无讲稿快照' }}</div>
+        </div>
+      </div>
+
+      <!-- 右:代码 -->
+      <div class="detail-col" style="flex:1">
+        <div class="card" style="flex:1;overflow:auto">
+          <div class="row" style="margin-bottom:8px">
+            <h3 style="margin:0;font-size:15px">代码</h3>
+            <button v-if="detail.structural" style="margin-left:auto" @click="addSection">+ 加一节(按 {{ detail.engine }} 模板)</button>
+          </div>
+          <div v-for="s in detail.sections" :key="s.id" class="card" style="margin-bottom:12px">
+            <div class="row" style="margin-bottom:6px">
+              <b>{{ s.id }}</b>
+              <span class="muted" style="font-size:12px">{{ lintText(s) }}</span>
+              <button v-if="detail.structural" class="danger" style="margin-left:auto" @click="delSection(s)">删除节</button>
+            </div>
+            <textarea v-model="s.code" rows="12" spellcheck="false"
+                      style="width:100%;min-height:220px;font-family:ui-monospace,Menlo,monospace;font-size:12px"></textarea>
+            <div class="row" style="margin-top:6px">
+              <button class="primary" @click="saveSection(s)">保存本节</button>
+              <span class="muted" v-if="s.savedMsg">{{ s.savedMsg }}</span>
+            </div>
+          </div>
+          <div v-if="!detail.sections.length" class="muted">还没有节。</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 下:产物 -->
+    <div class="card" style="margin-top:12px" v-if="detail.silent || detail.voiced">
       <div class="row" style="cursor:pointer" @click="showProds = !showProds">
         <b>产物</b>
         <span class="muted">{{ showProds ? '▾ 收起' : '▸ 展开(无声片 / 配音成片)' }}</span>
@@ -91,12 +119,7 @@ const ManualPage = {
         </div>
       </template>
     </div>
-  </div>
-
-  <div class="detail-col" v-else>
-    <div class="card" style="text-align:center;padding:60px;color:#889">
-      从左侧创建或打开一个 case 开始
-    </div>
+    <div v-if="job" class="muted" style="margin-top:8px">任务后台运行,关闭浏览器不影响。</div>
   </div>
 </div>
 `,
@@ -104,6 +127,7 @@ const ManualPage = {
     const cases = ref([]);
     const cur = ref(null);           // {prefix, name}
     const detail = ref(null);
+    const narration = ref(null);
     const scripts = ref([]);
     const pickScript = ref("");
     const draft = Vue.reactive({ name: "", engine: "manim" });
@@ -133,10 +157,22 @@ const ManualPage = {
       data.sections.forEach(s => { s.savedMsg = ""; });
       detail.value = Vue.reactive(data);
       cur.value = { prefix, name };
+      showProds.value = false;
+      await loadNarration();
+      history.replaceState(null, "", "#/manual?case=" + encodeURIComponent(prefix) + "/" + encodeURIComponent(name));
+    }
+    async function loadNarration() {
+      if (!cur.value) { narration.value = null; return; }
+      const r = await fetch("/api/manual/cases/" + encodeURIComponent(cur.value.prefix) + "/" + encodeURIComponent(cur.value.name) + "/narration");
+      narration.value = r.ok ? await r.json() : null;
     }
     async function refresh() {
       await loadCases();
       if (cur.value) await open(cur.value.prefix, cur.value.name);
+    }
+    function back() {
+      detail.value = null; cur.value = null; narration.value = null;
+      history.replaceState(null, "", "#/manual");
     }
 
     async function create() {
@@ -229,7 +265,7 @@ const ManualPage = {
       }
     });
 
-    return { cases, cur, detail, scripts, pickScript, draft, engines, job, forceRender, showProds,
-             rel, lintText, create, open, saveSection, addSection, delSection, bind, render, voice };
+    return { cases, cur, detail, narration, scripts, pickScript, draft, engines, job, forceRender, showProds,
+             rel, lintText, back, create, open, saveSection, addSection, delSection, bind, render, voice };
   },
 };
