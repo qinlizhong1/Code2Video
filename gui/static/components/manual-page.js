@@ -55,12 +55,16 @@ const ManualPage = {
     </div>
 
     <div class="workbench">
-      <!-- 左:讲稿 -->
+      <!-- 左:讲稿(节折叠 + 行自动增高) -->
       <div class="outline-col" style="width:340px;min-width:280px">
         <div class="card" style="flex:1;overflow:auto">
-          <div class="row" style="margin-bottom:8px">
+          <div class="row" style="margin-bottom:8px;flex-wrap:wrap;gap:4px">
             <h3 style="margin:0;font-size:15px">讲稿</h3>
-            <button v-if="narration" class="primary" style="margin-left:auto" @click="saveNarration">💾 保存讲稿</button>
+            <template v-if="narration">
+              <button style="font-size:12px" @click="setExpandAll(true)">展开全部</button>
+              <button style="font-size:12px" @click="setExpandAll(false)">收起</button>
+              <button class="primary" style="margin-left:auto" @click="saveNarration">💾 保存</button>
+            </template>
           </div>
           <div v-if="narration" class="muted" style="margin-bottom:6px">
             {{ narration.topic }}(改后保存 → 重新配音生效)<span v-if="narrSavedMsg"> · {{ narrSavedMsg }}</span>
@@ -73,23 +77,27 @@ const ManualPage = {
             <button @click="bind" :disabled="!pickScript">{{ detail.bound_topic ? '重绑' : '绑定' }}</button>
           </div>
           <div v-if="narration">
-            <div v-for="(s, i) in narration.sections" :key="i" class="card"
-                 style="margin-bottom:8px;padding:8px;cursor:pointer"
-                 :class="{'sec-active': selectedSec===s.id}"
-                 @click="selectSec(s.id)">
-              <div class="row">
-                <input v-model="s.title" @click.stop style="flex:1;font-weight:600;font-size:13px;border:none;background:transparent">
-                <span class="meta muted">{{ s.lines.length }}行</span>
+            <div v-for="(s, i) in narration.sections" :key="i" class="card" :id="'narr-' + s.id"
+                 style="margin-bottom:6px;padding:6px 8px"
+                 :class="{'sec-active': selectedSec===s.id}">
+              <div class="row" style="cursor:pointer" @click="toggleSection(s.id)">
+                <span style="width:12px">{{ expandedSecs[s.id] ? '▾' : '▸' }}</span>
+                <b style="font-size:13px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ i+1 }}. {{ s.title }}</b>
+                <span class="meta muted">{{ s.lines.length }}行{{ secFrames(s.id) != null ? '·' + secFrames(s.id) + '帧' : '' }}</span>
               </div>
-              <div v-for="(ln, j) in s.lines" :key="j" class="row" style="align-items:flex-start;gap:4px;margin-top:4px"
-                   :class="{'line-active': selectedLine===s.id+'/'+j}">
-                <button :title="'联动右侧该行代码' + (framesOf(s.id, j) != null ? '(' + framesOf(s.id, j) + '帧)' : '')"
-                        @click.stop="selectLine(s.id, j)" style="padding:0 5px">▶</button>
-                <textarea v-model="s.lines[j]" rows="1" @click.stop
-                          style="flex:1;font-size:12px;min-height:26px"></textarea>
-                <button class="danger" @click.stop="s.lines.splice(j, 1)" title="删行" style="padding:0 5px">✕</button>
-              </div>
-              <button @click.stop="s.lines.push('(写下口播)')" style="margin-top:4px;font-size:12px">+ 行</button>
+              <template v-if="expandedSecs[s.id]">
+                <input v-model="s.title" placeholder="节标题" @click.stop
+                       style="width:100%;font-weight:600;font-size:13px;margin:6px 0 2px">
+                <div v-for="(ln, j) in s.lines" :key="j" class="row" style="align-items:flex-start;gap:4px;margin-top:4px"
+                     :class="{'line-active': selectedLine===s.id+'/'+j}">
+                  <button :title="'联动右侧该行代码' + (framesOf(s.id, j) != null ? '(' + framesOf(s.id, j) + '帧)' : '')"
+                          @click.stop="selectLine(s.id, j)" style="padding:0 5px">▶</button>
+                  <textarea v-model="s.lines[j]" rows="1" @click.stop @input="autoGrow($event)"
+                            style="flex:1;font-size:12px;min-height:26px;resize:none"></textarea>
+                  <button class="danger" @click.stop="s.lines.splice(j, 1)" title="删行" style="padding:0 5px">✕</button>
+                </div>
+                <button @click.stop="addNarrLine(s)" style="margin-top:4px;font-size:12px">+ 行</button>
+              </template>
             </div>
           </div>
           <div v-else class="muted">{{ detail.structural ? '未绑定讲稿:从上方选择一份(节数须与代码一致)' : '该 case 无讲稿快照' }}</div>
@@ -105,10 +113,10 @@ const ManualPage = {
           </div>
           <div v-for="s in detail.sections" :key="s.id" class="card" style="margin-bottom:12px"
                :class="{'sec-active': selectedSec===s.id}">
-            <div class="row" style="margin-bottom:6px">
+            <div class="row" style="margin-bottom:6px;cursor:pointer" title="点击联动左栏该节讲稿" @click="expandNarrFor(s.id)">
               <b>{{ s.id }}</b>
               <span class="muted" style="font-size:12px">{{ lintText(s) }}</span>
-              <button v-if="detail.structural" class="danger" style="margin-left:auto" @click="delSection(s)">删除节</button>
+              <button v-if="detail.structural" class="danger" style="margin-left:auto" @click.stop="delSection(s)">删除节</button>
             </div>
             <textarea :id="'code-' + s.id" v-model="s.code" rows="12" spellcheck="false"
                       style="width:100%;min-height:220px;font-family:ui-monospace,Menlo,monospace;font-size:12px"></textarea>
@@ -158,6 +166,52 @@ const ManualPage = {
     const selectedSec = ref(null);
     const selectedLine = ref(null);
     const narrSavedMsg = ref("");
+    const expandedSecs = Vue.reactive({});
+
+    function autoGrow(e) {
+      e.target.style.height = "auto";
+      e.target.style.height = e.target.scrollHeight + "px";
+    }
+    function growAllNarr() {
+      Vue.nextTick(() => document.querySelectorAll(".outline-col textarea").forEach(t => {
+        t.style.height = "auto"; t.style.height = t.scrollHeight + "px";
+      }));
+    }
+    function toggleSection(secId) {
+      expandedSecs[secId] = !expandedSecs[secId];
+      if (expandedSecs[secId]) growAllNarr();
+    }
+    function setExpandAll(open) {
+      if (!narration.value) return;
+      narration.value.sections.forEach(s => { expandedSecs[s.id] = open; });
+      if (open) growAllNarr();
+    }
+    function ensureExpanded(secId) {
+      if (!expandedSecs[secId]) {
+        expandedSecs[secId] = true;
+        growAllNarr();
+      }
+    }
+    function addNarrLine(s) {
+      s.lines.push("(写下口播)");
+      growAllNarr();
+    }
+    function secFrames(secId) {
+      if (!narration.value) return null;
+      const ns = narration.value.sections.find(x => x.id === secId);
+      if (!ns) return null;
+      const vals = ns.lines.map((_, j) => framesOf(secId, j));
+      if (vals.some(v => v == null)) return null;
+      return vals.reduce((a, b) => a + b, 0);
+    }
+    function expandNarrFor(secId) {   // 反向联动:右侧点节 → 左栏展开并滚到位
+      selectedSec.value = secId;
+      ensureExpanded(secId);
+      Vue.nextTick(() => {
+        const el = document.getElementById("narr-" + secId);
+        if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+      });
+    }
 
     async function saveNarration() {
       const r = await fetch(`/api/manual/cases/${encodeURIComponent(cur.value.prefix)}/${encodeURIComponent(cur.value.name)}/narration`, {
@@ -176,12 +230,14 @@ const ManualPage = {
     function selectSec(secId) {
       selectedSec.value = secId;
       selectedLine.value = null;
+      ensureExpanded(secId);
       const ta = document.getElementById("code-" + secId);
       if (ta) ta.closest(".card").scrollIntoView({ block: "center", behavior: "smooth" });
     }
     function selectLine(secId, j) {
       selectedSec.value = secId;
       selectedLine.value = secId + "/" + j;
+      ensureExpanded(secId);
       const sec = detail.value && detail.value.sections.find(x => x.id === secId);
       const ta = document.getElementById("code-" + secId);
       if (!sec || !ta) return;
@@ -249,6 +305,8 @@ const ManualPage = {
       if (!cur.value) { narration.value = null; return; }
       const r = await fetch("/api/manual/cases/" + encodeURIComponent(cur.value.prefix) + "/" + encodeURIComponent(cur.value.name) + "/narration");
       narration.value = r.ok ? await r.json() : null;
+      Object.keys(expandedSecs).forEach(k => delete expandedSecs[k]);   // 全收起,长稿无滚动负担
+      growAllNarr();
     }
     async function refresh() {
       await loadCases();
@@ -351,6 +409,7 @@ const ManualPage = {
 
     return { cases, cur, detail, narration, scripts, pickScript, draft, engines, job, forceRender, showProds,
              selectedSec, selectedLine, framesOf, narrSavedMsg, saveNarration,
+             expandedSecs, toggleSection, setExpandAll, addNarrLine, secFrames, expandNarrFor, autoGrow,
              rel, lintText, back, create, open, saveSection, addSection, delSection, bind, render, voice,
              selectSec, selectLine };
   },
