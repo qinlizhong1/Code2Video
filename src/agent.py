@@ -196,6 +196,20 @@ def merge_silent(output_dir, ordered_videos: list, topic: str) -> Path:
     return out
 
 
+def audit_section_code(engine: str, code: str, lecture_lines: list) -> list:
+    """渲染前确定性审计:标记块完整性(仅 manim/blender)+ LINE_FRAMES 被使用(全引擎)。"""
+    violations = []
+    if engine in ("manim", "blender"):
+        marked = {int(m.group(1)) for m in re.finditer(
+            r"(?:#|//)\s*===\s*(?:Animation for\s*)?Lecture Line\s*(\d+)", code)}
+        missing = [n for n in range(1, len(lecture_lines) + 1) if n not in marked]
+        if missing:
+            violations.append(f"代码缺少讲稿行标记块(漏画): 第 {missing} 行(共 {len(lecture_lines)} 行)")
+    if code.count("LINE_FRAMES") <= 1:
+        violations.append("LINE_FRAMES 仅声明未被引用(时长疑似写死字面量,需由常量表达式推导)")
+    return violations
+
+
 def check_section_timing(video_path, line_frames: list, fps: int = 15) -> dict:
     """确定性时间检查(不进 VLM):
     - 时长:ffprobe 实测 vs sum(line_frames)/fps,偏差 > max(2s, 15%) 判失败;
@@ -749,6 +763,11 @@ class TeachingVideoAgent:
         if line_frames and engine in ("manim", "blender") \
                 and not code_has_line_frames_constant(code, line_frames):
             print(f"⚠️ {section.id} 生成代码缺少 LINE_FRAMES 常量契约,本次作废等待重试")
+            return ""
+
+        audit = audit_section_code(engine, code, section.lecture_lines)
+        if audit:
+            print(f"⚠️ {section.id} 渲染前审计未过: {audit},本次作废等待重试")
             return ""
 
         # Replace base class(仅 manim:blender 内联骨架,remotion import 骨架)
