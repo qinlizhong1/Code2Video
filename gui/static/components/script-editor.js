@@ -305,7 +305,9 @@ const ScriptEditor = {
 
     async function openSnapshot(sn) {
       if (saveTimer) { clearTimeout(saveTimer); await save(); }
-      const data = await (await fetch("/api/manual/cases/" + encodeURIComponent(sn.prefix) + "/" + encodeURIComponent(sn.name) + "/narration")).json();
+      const r = await fetch("/api/manual/cases/" + encodeURIComponent(sn.prefix) + "/" + encodeURIComponent(sn.name) + "/narration");
+      if (!r.ok) { alert("快照打开失败(" + r.status + "): " + sn.name); return; }
+      const data = await r.json();
       script.value = null; current.value = null; saveState.value = "";
       snap.value = { prefix: sn.prefix, name: sn.name, topic: sn.topic, data };
     }

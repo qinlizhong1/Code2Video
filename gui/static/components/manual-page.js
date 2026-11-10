@@ -153,7 +153,9 @@ const ManualPage = {
       cases.value = await (await fetch("/api/manual/cases")).json();
     }
     async function open(prefix, name) {
-      const data = await (await fetch("/api/manual/cases/" + encodeURIComponent(prefix) + "/" + encodeURIComponent(name))).json();
+      const r = await fetch("/api/manual/cases/" + encodeURIComponent(prefix) + "/" + encodeURIComponent(name));
+      if (!r.ok) { alert("打开失败(" + r.status + "): " + name + "\n若持续出现,请硬刷新页面(Cmd+Shift+R)获取最新版本。"); return; }
+      const data = await r.json();
       data.sections.forEach(s => { s.savedMsg = ""; });
       detail.value = Vue.reactive(data);
       cur.value = { prefix, name };
