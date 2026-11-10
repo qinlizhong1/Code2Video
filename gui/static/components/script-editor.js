@@ -47,6 +47,10 @@ const ScriptEditor = {
       <span class="tag">{{ script.sections.length }} 节</span>
       <span class="save-state">{{ saveState }}</span>
       <div style="margin-left:auto" class="row">
+        <button @click="runPaintability" :disabled="!current || (paint && paint.loading)"
+                :title="'单次 LLM 逐行判定是否为可画出的视觉事件'">
+          {{ paint && paint.loading ? '体检中…' : '🎨 可画性体检' }}
+        </button>
         <button @click="overview = !overview">{{ overview ? '大纲模式' : '纵览模式' }}</button>
         <a href="#/jobs"><button class="primary">用此讲稿生成视频 →</button></a>
       </div>
@@ -78,7 +82,12 @@ const ScriptEditor = {
         <div id="line-list">
           <div v-for="(l, i) in sec.lines" :key="i" class="line-row">
             <span class="drag-handle" data-handle @mousedown.stop>⠿</span>
-            <textarea v-model="sec.lines[i]" rows="1" @input="autoGrow($event); touch()"></textarea>
+            <div style="flex:1;min-width:0">
+              <textarea v-model="sec.lines[i]" rows="1" @input="autoGrow($event); touch()" style="width:100%"></textarea>
+              <div v-if="paintVerdict(i)" class="muted" style="font-size:12px;margin:2px 0 4px">
+                💡 {{ paintVerdict(i).issue }} → {{ paintVerdict(i).suggestion }}
+              </div>
+            </div>
             <div class="line-ops">
               <button @click="preview(l)" title="TTS 试听">▶</button>
               <button @click="moveLine(i,-1)" title="上移">↑</button>
@@ -303,6 +312,25 @@ const ScriptEditor = {
       open(draft.name + ".json");
     }
 
+    const paint = ref(null);   // {loading, rows: {全局行号: verdict}}
+
+    async function runPaintability() {
+      const name = current.value.name.replace(/\.json$/, "");
+      paint.value = { loading: true, rows: {} };
+      const r = await fetch("/api/scripts/" + encodeURIComponent(name) + "/paintability", { method: "POST" });
+      if (!r.ok) { alert("体检失败: " + (await r.json()).detail); paint.value = null; return; }
+      const m = {};
+      (await r.json()).forEach(v => { m[v.idx] = v; });
+      paint.value = { loading: false, rows: m };
+    }
+    function paintVerdict(i) {
+      if (!paint.value || paint.value.loading) return null;
+      let base = 0;
+      for (let k = 0; k < activeIdx.value; k++) base += script.value.sections[k].lines.length;
+      const v = paint.value.rows[base + i];
+      return v && !v.ok ? v : null;
+    }
+
     async function openSnapshot(sn) {
       if (saveTimer) { clearTimeout(saveTimer); await save(); }
       const r = await fetch("/api/manual/cases/" + encodeURIComponent(sn.prefix) + "/" + encodeURIComponent(sn.name) + "/narration");
@@ -339,9 +367,10 @@ const ScriptEditor = {
     });
 
     return {
-      scripts, script, snapshots, snap, current, activeIdx, overview, saveState, genJob, genMsg, draft,
+      scripts, script, snapshots, snap, current, activeIdx, overview, saveState, genJob, genMsg, draft, paint,
       sec, totalLines, estMinutes, estSec, estLines,
-      generate, createBlank, open, openSnapshot, saveAsMaster, touch, addSection, delSection, splitSection, mergeUp,
+      generate, createBlank, open, openSnapshot, saveAsMaster, runPaintability, paintVerdict,
+      touch, addSection, delSection, splitSection, mergeUp,
       addLine, delLine, moveLine, autoGrow, preview,
     };
   },

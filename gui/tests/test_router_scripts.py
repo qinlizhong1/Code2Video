@@ -103,3 +103,24 @@ def test_generate_missing_fields_422(client):
 def test_resume_missing_script_422(client):
     r = client.post("/api/scripts/generate/resume", json={"name": "ghost", "from_section": 2})
     assert r.status_code == 422
+
+
+def test_paintability_check(client, monkeypatch):
+    class C:
+        def __init__(self, text):
+            class M: content = text
+            class Ch: message = M()
+            self.choices = [Ch()]
+
+    monkeypatch.setattr("gpt_request.request_claude_token",
+                        lambda prompt, max_tokens=4000: (C(
+                            '[{"idx": 0, "ok": false, "issue": "抽象陈述无视觉事件", "suggestion": "改成具体动作"},'
+                            ' {"idx": 1, "ok": true}]'), {"total_tokens": 10}))
+    client.put("/api/scripts/p1", json=VALID)
+    r = client.post("/api/scripts/p1/paintability")
+    assert r.status_code == 200
+    rows = r.json()
+    assert rows[0]["ok"] is False and rows[0]["suggestion"]
+    assert rows[1]["ok"] is True and "suggestion" not in rows[1]
+    bad = client.post("/api/scripts/ghost/paintability")
+    assert bad.status_code == 422
