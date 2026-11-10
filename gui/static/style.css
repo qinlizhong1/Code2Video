@@ -77,3 +77,9 @@ video { width: 100%; border-radius: 8px; background: #000; }
 .seg.sub { background: #7a8291; }
 .seg.evt { background: #4a90e2; cursor: pointer; }
 .seg.evt:hover { background: #2a6ec0; }
+
+/* case 工作页:讲稿↔代码联动 */
+.sec-active { outline: 2px solid #4a7dff; outline-offset: 1px; }
+.narr-line { padding: 2px 6px; border-radius: 4px; cursor: pointer; }
+.narr-line:hover { background: #f0f4ff; }
+.line-active { background: #e5edff; }

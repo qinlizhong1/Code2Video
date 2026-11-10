@@ -68,9 +68,17 @@ const ManualPage = {
           </div>
           <div v-if="narration">
             <div class="muted" style="margin-bottom:6px">{{ narration.topic }}(出片用快照,只读;改稿走 讲稿工作台→重新绑定)</div>
-            <div v-for="(s, i) in narration.sections" :key="i" class="card" style="margin-bottom:8px;padding:8px">
+            <div v-for="(s, i) in narration.sections" :key="i" class="card"
+                 style="margin-bottom:8px;padding:8px;cursor:pointer"
+                 :class="{'sec-active': selectedSec===s.id}"
+                 @click="selectSec(s.id)">
               <div class="row"><b style="font-size:13px">{{ i+1 }}. {{ s.title }}</b><span class="meta muted" style="margin-left:auto">{{ s.lines.length }}行</span></div>
-              <div class="muted" style="margin-top:4px;white-space:pre-wrap;font-size:12px">{{ s.lines.join('\\n') }}</div>
+              <div v-for="(ln, j) in s.lines" :key="j" class="narr-line"
+                   :class="{'line-active': selectedLine===s.id+'/'+j}"
+                   @click.stop="selectLine(s.id, j)"
+                   :title="'点击联动右侧该行代码' + (framesOf(s.id, j) != null ? '(' + framesOf(s.id, j) + '帧)' : '')">
+                {{ ln }}<span v-if="framesOf(s.id, j) != null" class="meta muted" style="margin-left:6px">{{ framesOf(s.id, j) }}帧</span>
+              </div>
             </div>
           </div>
           <div v-else class="muted">{{ detail.structural ? '未绑定讲稿:从上方选择一份(节数须与代码一致)' : '该 case 无讲稿快照' }}</div>
@@ -84,13 +92,14 @@ const ManualPage = {
             <h3 style="margin:0;font-size:15px">代码</h3>
             <button v-if="detail.structural" style="margin-left:auto" @click="addSection">+ 加一节(按 {{ detail.engine }} 模板)</button>
           </div>
-          <div v-for="s in detail.sections" :key="s.id" class="card" style="margin-bottom:12px">
+          <div v-for="s in detail.sections" :key="s.id" class="card" style="margin-bottom:12px"
+               :class="{'sec-active': selectedSec===s.id}">
             <div class="row" style="margin-bottom:6px">
               <b>{{ s.id }}</b>
               <span class="muted" style="font-size:12px">{{ lintText(s) }}</span>
               <button v-if="detail.structural" class="danger" style="margin-left:auto" @click="delSection(s)">删除节</button>
             </div>
-            <textarea v-model="s.code" rows="12" spellcheck="false"
+            <textarea :id="'code-' + s.id" v-model="s.code" rows="12" spellcheck="false"
                       style="width:100%;min-height:220px;font-family:ui-monospace,Menlo,monospace;font-size:12px"></textarea>
             <div class="row" style="margin-top:6px">
               <button class="primary" @click="saveSection(s)">保存本节</button>
@@ -135,6 +144,52 @@ const ManualPage = {
     const job = ref(null);
     const forceRender = ref(false);
     const showProds = ref(false);
+    const selectedSec = ref(null);
+    const selectedLine = ref(null);
+
+    function selectSec(secId) {
+      selectedSec.value = secId;
+      selectedLine.value = null;
+      const ta = document.getElementById("code-" + secId);
+      if (ta) ta.closest(".card").scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+    function selectLine(secId, j) {
+      selectedSec.value = secId;
+      selectedLine.value = secId + "/" + j;
+      const sec = detail.value && detail.value.sections.find(x => x.id === secId);
+      const ta = document.getElementById("code-" + secId);
+      if (!sec || !ta) return;
+      ta.closest(".card").scrollIntoView({ block: "center", behavior: "smooth" });
+      const range = lineBlockRange(sec.code, j + 1);
+      ta.focus({ preventScroll: true });
+      if (range) ta.setSelectionRange(range[0], range[1]);
+    }
+    function lineBlockRange(code, n) {
+      const re = /^[^\S\n]*(?:#|\/\/)\s*===\s*(?:Animation for\s*)?Lecture Line\s*(\d+)[^\n]*$/gm;
+      const marks = [...code.matchAll(re)];
+      const hit = marks.find(m => +m[1] === n);
+      if (hit) {
+        const next = marks.find(m => m.index > hit.index);
+        return [hit.index, next ? next.index : code.length];
+      }
+      const win = code.match(new RegExp("^[^\\n]*\\.win\\(" + (n - 1) + "\\)[^\\n]*$", "m"));  // remotion:该行时间窗定义
+      if (win) {
+        const nextWin = code.indexOf(".win(", win.index + win[0].length);
+        const stop = nextWin >= 0 ? code.lastIndexOf("\n", nextWin) + 1 : Math.min(win.index + 900, code.length);
+        return [win.index, Math.max(stop, win.index + win[0].length)];
+      }
+      const lf = code.match(/^.*LINE_FRAMES.*$/m);  // 手写代码:常量行兜底
+      return lf ? [lf.index, lf.index + lf[0].length] : null;
+    }
+    function framesOf(secId, j) {
+      const sec = detail.value && detail.value.sections.find(x => x.id === secId);
+      const ns = narration.value && narration.value.sections.find(x => x.id === secId);
+      if (!sec || !ns) return null;
+      const m = sec.code.match(/LINE_FRAMES\s*=\s*\[([^\]]*)\]/);
+      if (!m) return null;
+      const arr = m[1].split(",").filter(x => x.trim()).map(Number);
+      return arr.length === ns.lines.length ? arr[j] : null;
+    }
 
     function rel(p) {
       const i = p.indexOf("CASES/");
@@ -160,6 +215,7 @@ const ManualPage = {
       detail.value = Vue.reactive(data);
       cur.value = { prefix, name };
       showProds.value = false;
+      selectedSec.value = null; selectedLine.value = null;
       await loadNarration();
       history.replaceState(null, "", "#/manual?case=" + encodeURIComponent(prefix) + "/" + encodeURIComponent(name));
     }
@@ -268,6 +324,8 @@ const ManualPage = {
     });
 
     return { cases, cur, detail, narration, scripts, pickScript, draft, engines, job, forceRender, showProds,
-             rel, lintText, back, create, open, saveSection, addSection, delSection, bind, render, voice };
+             selectedSec, selectedLine, framesOf,
+             rel, lintText, back, create, open, saveSection, addSection, delSection, bind, render, voice,
+             selectSec, selectLine };
   },
 };
