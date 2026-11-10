@@ -53,6 +53,11 @@ def _ffprobe(p):
 def case_dir(tmp_path_factory):
     script = tmp_path_factory.mktemp("e2e") / "cache.json"
     script.write_text(json.dumps(SCRIPT, ensure_ascii=False), encoding="utf-8")
+    # 脚本模式只清 section 代码;时间轴/override 会跨轮残留(retime 测试每轮 +30 帧累积
+    # 曾污染 codegen 预算致音画脱节),重建前先清干净,保证预算随讲稿重算
+    for stale in CASES.glob("REVIEW-E2E_CLAUDE/*"):
+        for junk in ("timeline.json", "timeline_overrides.json", "alignment.json"):
+            (stale / junk).unlink(missing_ok=True)
     _run([PY, "agent.py", "--API", "claude", "--script_file", str(script),
           "--folder_prefix", "REVIEW-E2E", "--parallel", "--no_assets",
           "--no_feedback", "--engine", "manim"])
