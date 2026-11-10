@@ -1,6 +1,6 @@
-def get_prompt4_semantic(lines: list) -> str:
-    numbered = "\n".join(f"  第{i + 1}行: {line}" for i, line in enumerate(lines))
-    return f"""你是教学视频质量审查员。下面是某一节的讲稿(按播放顺序)和等间隔抽帧截图(帧顺序与讲稿行顺序对应)。
+def get_prompt4_semantic(lines: list, base: int = 0) -> str:
+    numbered = "\n".join(f"  第{i + base + 1}行: {line}" for i, line in enumerate(lines))
+    return f"""你是教学视频质量审查员。下面是某一节的讲稿(按播放顺序)和按每行时间窗抽帧的截图(帧顺序与讲稿行顺序对应)。
 
 讲稿:
 {numbered}

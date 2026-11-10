@@ -47,7 +47,7 @@ def test_semantic_mismatch_triggers_rewrite(monkeypatch, tmp_path):
         return _Resp('{"match": [true, false], "missing": ["", "画面没有展示向量相加的过程"]}')
 
     monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
-    monkeypatch.setattr(agent, "semantic_frame_times", lambda duration_s, n_lines: [0.5] * n_lines)
+    monkeypatch.setattr(agent, "semantic_line_times", lambda lf, duration_s, n: [0.5] * n)
     monkeypatch.setattr(agent, "extract_frames", lambda video_path, times: ["/tmp/f1.png"] * len(times))
     monkeypatch.setattr(agent, "ffprobe_duration", lambda p: 10.0)
 
@@ -58,6 +58,7 @@ def test_semantic_mismatch_triggers_rewrite(monkeypatch, tmp_path):
     inst.video_feedbacks = {}
     inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
     inst.narration_script = None
+    inst.section_timelines = {}
 
     sec = Section(id="section_1", title="t",
                   lecture_lines=["向量 A 沿 x 轴", "A+B 是对角线"],
@@ -71,14 +72,15 @@ def test_semantic_mismatch_triggers_rewrite(monkeypatch, tmp_path):
     assert any("红箭头指向终点" in s for s in fb.suggested_improvements)
 
 
-def test_sampling_aligns_lines_with_frames(monkeypatch, tmp_path):
-    """10 行节:prompt 只应包含被采样的 5 行,行帧一一对应(防「无证据误报」)。"""
-    captured = {}
+def test_full_coverage_batches_align_lines_with_frames(monkeypatch, tmp_path):
+    """10 行节:分批全覆盖(5+5),批内行帧一一对应,不再采样丢弃。"""
+    prompts = []
+    images = []
 
     def fake_vlm(prompt, image_paths, max_tokens=800, max_retries=3):
-        captured["prompt"] = prompt
-        captured["n_images"] = len(image_paths)
-        return _Resp('{"matches": [true, true, true, true, true], "issues": ["", "", "", "", ""]}')
+        prompts.append(prompt)
+        images.append(len(image_paths))
+        return _Resp('{"matches": [true] * len(image_paths), "issues": [""] * len(image_paths)}')
 
     monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
     monkeypatch.setattr(agent, "extract_frames", lambda video_path, times: ["/tmp/f.png"] * len(times))
@@ -91,14 +93,15 @@ def test_sampling_aligns_lines_with_frames(monkeypatch, tmp_path):
     inst.video_feedbacks = {}
     inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
     inst.narration_script = None
+    inst.section_timelines = {}
 
     ten = [f"第{i+1}行内容" for i in range(10)]
     sec = Section(id="s", title="t", lecture_lines=ten, animations=[])
     fb = inst.get_mllm_feedback(sec, "/tmp/v.mp4", round_number=1)
 
-    body_lines = [l for l in ten if l in captured["prompt"]]
-    assert len(body_lines) == 5, f"prompt 应只含 5 行采样,实际 {len(body_lines)}"
-    assert captured["n_images"] == 5
+    assert len(prompts) == 2 and images == [5, 5]              # 5+5 两批全覆盖
+    covered = [l for l in ten if any(l in p for p in prompts)]
+    assert len(covered) == 10                                   # 每行都被检查
     assert fb.has_issues is False
 
 
@@ -163,7 +166,7 @@ def test_semantic_writes_alignment_json(monkeypatch, tmp_path):
         return _Resp('{"match": [true, false], "missing": ["", "相加过程"]}')
 
     monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
-    monkeypatch.setattr(agent, "semantic_frame_times", lambda d, n: [0.5] * n)
+    monkeypatch.setattr(agent, "semantic_line_times", lambda lf, d, n: [0.5] * n)
     monkeypatch.setattr(agent, "extract_frames", lambda v, t: ["/tmp/f.png"] * len(t))
     monkeypatch.setattr(agent, "ffprobe_duration", lambda p: 10.0)
 
@@ -172,6 +175,7 @@ def test_semantic_writes_alignment_json(monkeypatch, tmp_path):
     inst.section_codes = {"s": "c"}; inst.video_feedbacks = {}
     inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
     inst.narration_script = None
+    inst.section_timelines = {}
     inst.output_dir = tmp_path
 
     sec = Section(id="s", title="t", lecture_lines=["行一", "行二"], animations=["a1", "a2"])
@@ -190,7 +194,7 @@ def test_parse_failure_writes_nothing(monkeypatch, tmp_path):
         return _Resp("这不是JSON")
 
     monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
-    monkeypatch.setattr(agent, "semantic_frame_times", lambda d, n: [0.5] * n)
+    monkeypatch.setattr(agent, "semantic_line_times", lambda lf, d, n: [0.5] * n)
     monkeypatch.setattr(agent, "extract_frames", lambda v, t: ["/tmp/f.png"] * len(t))
     monkeypatch.setattr(agent, "ffprobe_duration", lambda p: 10.0)
 
@@ -199,9 +203,54 @@ def test_parse_failure_writes_nothing(monkeypatch, tmp_path):
     inst.section_codes = {"s": "c"}; inst.video_feedbacks = {}
     inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
     inst.narration_script = None
+    inst.section_timelines = {}
     inst.output_dir = tmp_path
 
     sec = Section(id="s", title="t", lecture_lines=["行一"], animations=["a"])
     fb = inst.get_mllm_feedback(sec, "/tmp/v.mp4", round_number=1)
     assert fb.has_issues is False
     assert not (tmp_path / "alignment.json").exists()   # 解析失败不得写虚假满分
+
+
+def test_semantic_line_times_precise_windows():
+    t = agent.semantic_line_times([30, 40, 50], duration_s=8.0, n_lines=3)
+    assert t == [15 / 15, 50 / 15, 95 / 15]                      # 各窗中点(累计帧/fps)
+
+
+def test_semantic_line_times_fallback():
+    assert agent.semantic_line_times(None, 6.0, 3) == [1.0, 3.0, 5.0]
+    assert agent.semantic_line_times([30, 40], 9.0, n_lines=3) == [1.5, 4.5, 7.5]  # 行数不符→等分
+
+
+def test_semantic_feedback_batches_all_lines(monkeypatch):
+    """6 行 → 2 批(5+1)全覆盖;批判定按全局行号合并。"""
+    calls = []
+
+    def fake_vlm(prompt, image_paths, max_tokens=800, max_retries=3):
+        calls.append(prompt)
+        if "第1行" in prompt:                                     # 批 1(行 1-5)
+            return _Resp('{"match": [true, true, true, true, false], "missing": ["", "", "", "", "缺对象X"]}')
+        return _Resp('{"match": [false], "missing": ["缺对象Y"]}')
+
+    monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
+    monkeypatch.setattr(agent, "semantic_line_times", lambda lf, d, n: [0.5] * n)
+    monkeypatch.setattr(agent, "extract_frames", lambda v, t: ["/tmp/f.png"] * len(t))
+    monkeypatch.setattr(agent, "ffprobe_duration", lambda p: 10.0)
+
+    inst = agent.TeachingVideoAgent.__new__(agent.TeachingVideoAgent)
+    inst.learning_topic = "批测"; inst.feedback_rounds = 2
+    inst.section_codes = {"section_1": "code"}; inst.video_feedbacks = {}
+    inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
+    inst.narration_script = None
+    inst.section_timelines = {"section_1": {"line_frames": [30] * 6}}
+    inst.output_dir = None
+
+    sec = Section(id="section_1", title="t",
+                  lecture_lines=[f"行{i}" for i in range(1, 7)], animations=["a"] * 6)
+    fb = inst._semantic_feedback(sec, "/tmp/v.mp4")
+    assert len(calls) == 2                                           # 5+1 两批
+    assert fb.has_issues
+    probs = fb.suggested_improvements
+    assert any("第5行" in p and "对象X" in p for p in probs)         # 全局行号回映射
+    assert any("第6行" in p and "对象Y" in p for p in probs)
+    assert [r["i"] for r in inst._last_sem_rows] == list(range(6))   # 全覆盖不采样

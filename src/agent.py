@@ -95,6 +95,17 @@ def semantic_frame_times(duration_s: float, n_lines: int) -> list:
     return [(i + 0.5) * duration_s / n_lines for i in semantic_sample_indices(n_lines)]
 
 
+def semantic_line_times(line_frames, duration_s: float, n_lines: int, fps: int = 15) -> list:
+    """语义轮抽帧时刻:有真实帧预算用各行窗中点(累计帧/fps),否则等分兜底。"""
+    if line_frames and len(line_frames) == n_lines:
+        times, acc = [], 0
+        for f in line_frames:
+            times.append((acc + f / 2) / fps)
+            acc += f
+        return times
+    return [(i + 0.5) * duration_s / n_lines for i in range(n_lines)]
+
+
 def extract_frames(video_path, times: list, work_dir=None) -> list:
     import cv2
 
@@ -1027,43 +1038,47 @@ class TeachingVideoAgent:
             print(f"⚠️ alignment.json 写入失败: {e}")
 
     def _semantic_feedback(self, section: Section, video_path: str) -> VideoFeedback:
-        """轮 1:讲稿行语义 × 该行时间窗抽帧 的一致性检查(两引擎共用)。"""
+        """轮 1:讲稿行语义 × 该行时间窗抽帧 的一致性检查(分批全覆盖,每批 ≤5 图)。"""
         try:
             all_lines = self._section_narration_lines(section)
             duration = ffprobe_duration(video_path)
-            idx = semantic_sample_indices(len(all_lines))
-            lines = [all_lines[i] for i in idx]  # 行与帧一一对应,避免对未抽帧行「无证据误报」
-            times = semantic_frame_times(duration, len(all_lines))
-            frames = extract_frames(video_path, times)
-            prompt = get_prompt4_semantic(lines)
-            response = request_vlm_images(prompt, frames)
-            content = extract_answer_from_response(response)
+            timing = (self.section_timelines or {}).get(section.id) or {}
+            times = semantic_line_times(timing.get("line_frames"), duration, len(all_lines))
 
             has_issues, improvements = False, []
             rows_for_metrics = []
-            try:
-                data = json.loads(extract_json_from_markdown(content))
+            contents = []
+            anims = getattr(section, "animations", None) or []
+            for start in range(0, len(all_lines), 5):
+                idx = list(range(start, min(start + 5, len(all_lines))))
+                lines = [all_lines[i] for i in idx]
+                try:
+                    frames = extract_frames(video_path, [times[i] for i in idx])
+                    response = request_vlm_images(get_prompt4_semantic(lines, base=start), frames)
+                    raw = extract_answer_from_response(response)
+                    contents.append(raw)
+                    data = json.loads(extract_json_from_markdown(raw))
+                except Exception as e:
+                    print(f"⚠️ {self.learning_topic} {section.id} 语义批次(第{idx[0] + 1}-{idx[-1] + 1}行)失败,保守跳过: {e}")
+                    continue
                 mlist = data.get("match", data.get("matches", [])) if isinstance(data, dict) else []
                 dlist = data.get("missing", data.get("issues", [])) if isinstance(data, dict) else []
-                anims = getattr(section, "animations", None) or []
                 for k, ok in enumerate(mlist):
                     if k >= len(lines):
                         break
+                    gi = idx[k]
                     missing = (dlist[k] if k < len(dlist) and dlist[k] else "").strip()
                     rows_for_metrics.append({
-                        "i": idx[k], "line": lines[k], "match": bool(ok), "missing": missing,
+                        "i": gi, "line": all_lines[gi], "match": bool(ok), "missing": missing,
                     })
                     if not ok:
-                        anim = anims[idx[k]] if idx[k] < len(anims) else ""
+                        anim = anims[gi] if gi < len(anims) else ""
                         improvements.append(
-                            f"[SEMANTIC] Problem: 第{idx[k] + 1}行讲稿「{lines[k]}」画面不匹配"
+                            f"[SEMANTIC] Problem: 第{gi + 1}行讲稿「{all_lines[gi]}」画面不匹配"
                             f"(缺:{missing or '画面无对应元素'}); "
                             f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画"
                         )
                         has_issues = True
-            except (json.JSONDecodeError, AttributeError, TypeError):
-                rows_for_metrics = []
-                print(f"⚠️ {self.learning_topic} 语义检查 JSON 解析失败,本轮跳过")
 
             print(f"🧠 {self.learning_topic} {section.id} 语义检查: "
                   f"{'发现 ' + str(len(improvements)) + ' 处不匹配' if has_issues else '全部匹配'}")
@@ -1074,7 +1089,7 @@ class TeachingVideoAgent:
             feedback = VideoFeedback(
                 section_id=section.id, video_path=video_path,
                 has_issues=has_issues, suggested_improvements=improvements,
-                raw_response=content,
+                raw_response="\n".join(contents),
             )
         except Exception as e:
             print(f"❌ {self.learning_topic} 语义检查失败({e}),视为无问题继续")
