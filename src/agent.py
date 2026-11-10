@@ -964,18 +964,28 @@ class TeachingVideoAgent:
         return section.lecture_lines
 
     def section_timing(self, section: Section) -> tuple[list | None, int]:
-        """逐行帧预算(三引擎统一);优先人工 override,回退 TTS 实测,再回退固定 150。"""
+        """逐行帧预算(三引擎统一);优先人工 override(须过 TTS 对账),回退 TTS 实测,再回退固定 150。"""
         lines = self._section_narration_lines(section)
         ov_dir = getattr(self, "output_dir", None)
         ov = load_overrides(ov_dir).get(section.id) if ov_dir else None
         if ov and len(ov.get("line_frames") or []) == len(lines) == len(section.lecture_lines):
             frames = [int(f) for f in ov["line_frames"]]
-            print(f"🎛 {section.id} 采用人工 override 帧表 {frames}")
-            self.section_timelines[section.id] = {
-                "lines": lines, "line_frames": frames,
-                "frame_end": sum(frames) + round(0.6 * 15), "fps": 15, "manual": True,
-            }
-            return frames, sum(frames) + round(0.6 * 15)
+            poisoned = False
+            try:
+                tts_frames, _ = frame_budget(narration_line_seconds(lines))
+                ratio = sum(frames) / max(sum(tts_frames), 1)
+                if not 0.75 <= ratio <= 1.25:
+                    print(f"⚠️ {section.id} override 帧表({sum(frames)}帧)与 TTS 预算({sum(tts_frames)}帧)偏差 {ratio:.0%},疑似污染,回退 TTS 预算")
+                    poisoned = True
+            except Exception:
+                pass  # 对账自身失败时保留 override 权威,不因防御引入新故障路径
+            if not poisoned:
+                print(f"🎛 {section.id} 采用人工 override 帧表 {frames}")
+                self.section_timelines[section.id] = {
+                    "lines": lines, "line_frames": frames,
+                    "frame_end": sum(frames) + round(0.6 * 15), "fps": 15, "manual": True,
+                }
+                return frames, sum(frames) + round(0.6 * 15)
         try:
             if len(lines) != len(section.lecture_lines):
                 print(f"⚠️ {section.id} 讲稿行数({len(lines)})与 storyboard({len(section.lecture_lines)})不一致,回退固定 150 帧")

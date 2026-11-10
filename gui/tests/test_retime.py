@@ -69,3 +69,47 @@ def test_cli_retime_args(monkeypatch):
                                       "--case_dir", "/tmp/c", "--line_frames", "30,40"])
     a = agent.build_and_parse_args()
     assert a.retime_section == "section_1" and a.line_frames == "30,40"
+
+
+def _timing_agent(tmp_path, override_frames):
+    import json
+    inst = TeachingVideoAgent.__new__(TeachingVideoAgent)
+    inst.cfg = RunConfig(); inst.output_dir = tmp_path
+    inst.section_timelines = {}; inst.section_videos = {}
+    inst.learning_topic = "t"; inst._timing_retried = set()
+    (tmp_path / "storyboard.json").write_text(
+        '{"sections": [{"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], '
+        '"animations": ["x"]}], "topic": "t"}', encoding="utf-8")
+    (tmp_path / "timeline_overrides.json").write_text(
+        json.dumps({"section_1": {"line_frames": override_frames}}), encoding="utf-8")
+    return inst
+
+
+def test_section_timing_rejects_poisoned_override(tmp_path, monkeypatch):
+    """override 与 TTS 预算偏差超 25% 视为污染,回退 TTS 预算(防跨轮残留劫持)。"""
+    inst = _timing_agent(tmp_path, [40, 492])          # 492 帧巨窗 = 污染形状
+    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines: [3.0, 3.0])
+    frames, _ = inst.section_timing(
+        type("S", (), {"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], "animations": []})())
+    assert frames == [max(1, round(3.35 * 15))] * 2    # TTS 预算(3.0+0.35 gap)
+    assert "section_1" not in inst.section_timelines or \
+        inst.section_timelines["section_1"].get("manual") is not True
+
+
+def test_section_timing_accepts_sane_override(tmp_path, monkeypatch):
+    inst = _timing_agent(tmp_path, [50, 48])           # 与 TTS 预算 ~±10%
+    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines: [3.0, 3.0])
+    frames, _ = inst.section_timing(
+        type("S", (), {"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], "animations": []})())
+    assert frames == [50, 48]
+    assert inst.section_timelines["section_1"]["manual"] is True
+
+
+def test_section_timing_keeps_override_when_tts_fails(tmp_path, monkeypatch):
+    def boom(lines):
+        raise RuntimeError("tts down")
+    inst = _timing_agent(tmp_path, [50, 48])
+    monkeypatch.setattr(agent, "narration_line_seconds", boom)
+    frames, _ = inst.section_timing(
+        type("S", (), {"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], "animations": []})())
+    assert frames == [50, 48]                          # 对账失败不破坏 override 权威
