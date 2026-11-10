@@ -30,7 +30,7 @@ def start_pipeline(request: Request, body: dict):
     if not script.exists():
         raise HTTPException(status_code=404, detail=f"讲稿不存在: {body['script_name']}")
     prefix = body.get("prefix") or "GUI"
-    feedback = body.get("feedback", False)
+    feedback = body.get("feedback", True)
     engine = body.get("engine") or "manim"
     cmd = [
         request.app.state.venv_py, "agent.py",

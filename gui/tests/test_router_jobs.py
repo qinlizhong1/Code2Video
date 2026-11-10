@@ -199,3 +199,9 @@ def test_code_only_job_defaults_and_404(client, tmp_path):
     cmd = client.app.state.fake.calls[0]["cmd"]
     assert cmd[cmd.index("--engine") + 1] == "manim" and "--force_code_render" not in cmd
     assert client.post("/api/jobs/code_only", json={"case_dir": "HAND/ghost"}).status_code == 404
+
+
+def test_pipeline_feedback_default_on(client):
+    client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "PD"})
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    assert "--use_feedback" in cmd and "--no_feedback" not in cmd   # API 默认与前端表单一致
