@@ -364,4 +364,27 @@ def put_narration(request: Request, prefix: str, name: str, body: dict):
             sb_path.write_text(json.dumps(sb, ensure_ascii=False, indent=2), encoding="utf-8")
         except json.JSONDecodeError:
             pass
-    return {"ok": True, "warnings": _line_count_warnings(d, sections)}
+    warnings = _line_count_warnings(d, sections)
+    # 逐行时长对账:行数匹配但 TTS 实测与代码预算偏差大 → 直接配音会行级错位(应 retime/重渲)
+    try:
+        from agent import narration_line_seconds
+        for s in sections:
+            code_file = _section_code_file(d, _outline(d).get("engine", "manim"), s["id"])
+            if not code_file.exists():
+                continue
+            m = re.search(r"LINE_FRAMES\s*=\s*\[([^\]]*)\]", code_file.read_text(encoding="utf-8"))
+            if not m:
+                continue
+            frames = [x for x in m.group(1).split(",") if x.strip()]
+            if len(frames) != len(s["lines"]):
+                continue
+            secs = narration_line_seconds(s["lines"])
+            for j, (f, sec_s) in enumerate(zip(frames, secs)):
+                budget_s = int(f) / 15
+                if abs(sec_s - budget_s) / max(sec_s, 0.1) > 0.25:
+                    warnings.append(
+                        f"{s['id']} 第{j + 1}行: 讲稿实测 {sec_s:.1f}s vs 代码预算 {budget_s:.1f}s,"
+                        f"直接配音将错位,请 retime 或重渲该节")
+    except Exception:
+        pass
+    return {"ok": True, "warnings": warnings}

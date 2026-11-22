@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
 
 class FakeManager:
     def start(self, kind, cmd, mutex=None): return "job-1"
@@ -195,8 +196,9 @@ def test_narrations_index_and_read(client, tmp_path):
     assert client.get("/api/manual/cases/HAND/no-such/narration").status_code == 404
 
 
-def test_put_narration_saves_and_syncs_storyboard(client, tmp_path):
+def test_put_narration_saves_and_syncs_storyboard(client, tmp_path, monkeypatch):
     import json
+    monkeypatch.setattr("agent.narration_line_seconds", lambda lines: [6.0] * len(lines))  # 与模板预算一致,零警告
     _mk(client)
     client.post("/api/manual/cases/HAND/demo/sections")
     sb = tmp_path / "HAND/demo/storyboard.json"
@@ -231,3 +233,62 @@ def test_put_narration_rejects_empty_line(client, tmp_path):
         "topic": "T", "sections": [{"id": "section_1", "title": "一", "lines": [""]}]})
     assert r.status_code == 422
     assert not (tmp_path / "HAND/demo/narration_script.json").exists()
+
+
+def test_put_narration_warns_line_duration_drift(client, tmp_path, monkeypatch):
+    """A3:行数不变但时长变 → 逐行 TTS 实测 vs LINE_FRAMES/15 偏差警告(改稿后直接配音会行级错位)。"""
+    _mk(client)
+    client.post("/api/manual/cases/HAND/demo/sections")            # 模板 LINE_FRAMES=[90]→2.0s
+    monkeypatch.setattr("agent.narration_line_seconds", lambda lines: [10.0])   # 模板预算 90 帧=6s,偏 40%
+    r = client.put("/api/manual/cases/HAND/demo/narration", json={
+        "topic": "T", "sections": [{"id": "section_1", "title": "一", "lines": ["变长很多的一行"]}]})
+    assert r.status_code == 200
+    assert any("10.0s" in w and "6.0s" in w for w in r.json()["warnings"])
+
+
+def test_put_narration_duration_check_fails_soft(client, tmp_path, monkeypatch):
+    """TTS 实测失败时跳过时长对账(不因防御引入新故障路径)。"""
+    _mk(client)
+    client.post("/api/manual/cases/HAND/demo/sections")
+    def boom(lines): raise RuntimeError("tts down")
+    monkeypatch.setattr("agent.narration_line_seconds", boom)
+    r = client.put("/api/manual/cases/HAND/demo/narration", json={
+        "topic": "T", "sections": [{"id": "section_1", "title": "一", "lines": ["一行"]}]})
+    assert r.status_code == 200
+
+
+def test_semantic_batch_failure_recorded_in_alignment(monkeypatch, tmp_path):
+    """A5:语义批次失败须入档(覆盖缺口可见,对齐分不虚高)。"""
+    import json as _json
+    import agent
+    from agent import Section
+
+    class _Resp:
+        def __init__(self, text):
+            class M: content = text
+            class C: message = M()
+            self.choices = [C()]
+
+    def fake_vlm(prompt, image_paths, max_tokens=800, max_retries=3):
+        n = len(image_paths)
+        if "第6行" in prompt:
+            raise RuntimeError("batch down")                        # 第 2 批挂
+        import json as _j
+        return _Resp(_j.dumps({"match": [True] * n, "missing": [""] * n}))
+
+    monkeypatch.setattr(agent, "request_vlm_images", fake_vlm)
+    monkeypatch.setattr(agent, "semantic_line_times", lambda lf, d, n: [0.5] * n)
+    monkeypatch.setattr(agent, "extract_frames", lambda v, t: ["/tmp/f.png"] * len(t))
+    monkeypatch.setattr(agent, "ffprobe_duration", lambda p: 10.0)
+
+    inst = agent.TeachingVideoAgent.__new__(agent.TeachingVideoAgent)
+    inst.learning_topic = "T"; inst.feedback_rounds = 2
+    inst.section_codes = {}; inst.video_feedbacks = {}
+    inst.extractor = type("E", (), {"extract_grid_positions": lambda s, c: {}, "generate_position_table": lambda s, p: ""})()
+    inst.narration_script = None; inst.section_timelines = {}
+    inst.output_dir = tmp_path
+    sec = Section(id="s", title="t", lecture_lines=[f"行{i}" for i in range(1, 7)], animations=[])
+    inst._semantic_feedback(sec, "/tmp/v.mp4")
+    data = _json.loads((tmp_path / "alignment.json").read_text(encoding="utf-8"))
+    assert data["s"]["batches_failed"] == 1
+    assert data["s"]["checked"] == 5                                   # 只有成功批入计

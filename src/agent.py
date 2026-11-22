@@ -1043,8 +1043,9 @@ class TeachingVideoAgent:
         except Exception as e:
             print(f"⚠️ timing 记录失败({e})")
 
-    def _write_alignment(self, section_id: str, checked: int, matched: int, rows: list):
-        """对齐分落盘(每节最终态;rewrites 由反馈循环补写)。"""
+    def _write_alignment(self, section_id: str, checked: int, matched: int, rows: list,
+                         batches_failed: int = 0):
+        """对齐分落盘(每节最终态;rewrites 由反馈循环补写;batches_failed=语义批失败数,覆盖缺口可见)。"""
         try:
             p = self.output_dir / "alignment.json"
             data = {}
@@ -1059,6 +1060,8 @@ class TeachingVideoAgent:
                 "rewrites": data.get(section_id, {}).get("rewrites", 0),
                 "rows": rows,
             }
+            if batches_failed:
+                data[section_id]["batches_failed"] = batches_failed
             p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as e:
             print(f"⚠️ alignment.json 写入失败: {e}")
@@ -1074,6 +1077,7 @@ class TeachingVideoAgent:
             has_issues, improvements = False, []
             rows_for_metrics = []
             contents = []
+            batches_failed = 0
             anims = getattr(section, "animations", None) or []
             for start in range(0, len(all_lines), 5):
                 idx = list(range(start, min(start + 5, len(all_lines))))
@@ -1085,6 +1089,7 @@ class TeachingVideoAgent:
                     contents.append(raw)
                     data = json.loads(extract_json_from_markdown(raw))
                 except Exception as e:
+                    batches_failed += 1
                     print(f"⚠️ {self.learning_topic} {section.id} 语义批次(第{idx[0] + 1}-{idx[-1] + 1}行)失败,保守跳过: {e}")
                     continue
                 mlist = data.get("match", data.get("matches", [])) if isinstance(data, dict) else []
@@ -1111,7 +1116,8 @@ class TeachingVideoAgent:
             self._last_sem_rows = rows_for_metrics
             if rows_for_metrics:  # 空结果=解析失败/空响应,不落盘(防虚假满分)
                 self._write_alignment(section.id, len(rows_for_metrics),
-                                      sum(1 for r in rows_for_metrics if r["match"]), rows_for_metrics)
+                                      sum(1 for r in rows_for_metrics if r["match"]), rows_for_metrics,
+                                      batches_failed=batches_failed)
             feedback = VideoFeedback(
                 section_id=section.id, video_path=video_path,
                 has_issues=has_issues, suggested_improvements=improvements,
