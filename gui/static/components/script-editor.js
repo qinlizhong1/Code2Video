@@ -52,7 +52,12 @@ const ScriptEditor = {
           {{ paint && paint.loading ? '体检中…' : '🎨 可画性体检' }}
         </button>
         <button @click="overview = !overview">{{ overview ? '大纲模式' : '纵览模式' }}</button>
-        <a :href="current ? '#/jobs?script=' + encodeURIComponent(current.name) : '#/jobs'"><button class="primary">用此讲稿生成视频 →</button></a>
+        <select v-model="genEngine" title="渲染引擎">
+          <option value="manim">Manim(2D 数学)</option>
+          <option value="blender">Blender(3D)</option>
+          <option value="remotion">Remotion(图文排版)</option>
+        </select>
+        <a :href="current ? '#/jobs?script=' + encodeURIComponent(current.name) + '&engine=' + genEngine : '#/jobs'"><button class="primary">用此讲稿生成视频 →</button></a>
       </div>
     </div>
 
@@ -153,6 +158,7 @@ const ScriptEditor = {
     const genJob = ref(null);
     const genMsg = ref("");
     const draft = Vue.reactive({ topic: "", name: "", sections: 5 });
+    const genEngine = Vue.ref("manim");
     const voice = ref("zh-CN-XiaoxiaoNeural");
 
     let saveTimer = null;
@@ -367,7 +373,7 @@ const ScriptEditor = {
     });
 
     return {
-      scripts, script, snapshots, snap, current, activeIdx, overview, saveState, genJob, genMsg, draft, paint,
+      scripts, script, snapshots, snap, current, activeIdx, overview, saveState, genJob, genMsg, draft, paint, genEngine,
       sec, totalLines, estMinutes, estSec, estLines,
       generate, createBlank, open, openSnapshot, saveAsMaster, runPaintability, paintVerdict,
       touch, addSection, delSection, splitSection, mergeUp,

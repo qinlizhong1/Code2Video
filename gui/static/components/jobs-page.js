@@ -98,6 +98,8 @@ const JobsPage = {
         const hit = scripts.value.find(s => s.name === want || s.name === want + ".json");
         if (hit) form.script_name = hit.name;
       }
+      const eng = q.get("engine");
+      if (["manim", "blender", "remotion"].includes(eng)) form.engine = eng;
     }
     async function loadJobs() {
       jobs.value = await (await fetch("/api/jobs")).json();
