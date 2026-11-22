@@ -255,14 +255,10 @@ def check_section_timing(video_path, line_frames: list, fps: int = 15) -> dict:
         acc += f
 
     frozen = []
-    for i in range(len(line_frames)):   # 全行覆盖(采样会漏检"该行没动画")
-        s = starts[i] * 1.0
-        if i == 0:
-            a, b = grab(s), grab(s + line_frames[i] * 0.25)
-            frozen.append(i) if diff(a, b) < 1.5 else None
-        else:
-            base = grab(starts[i - 1] + line_frames[i - 1] * 0.5)
-            frozen.append(i) if diff(base, grab(s)) < 1.5 and diff(base, grab(s + line_frames[i] * 0.25)) < 1.5 else None
+    for i in range(len(line_frames)):   # 全行覆盖;窗首 vs 窗尾:窗内任何视觉变化都能抓到,
+        s = starts[i] * 1.0             # 旧"窗首+25%"采样会把后半窗动画误报为冻结
+        e = (starts[i] + line_frames[i]) * 1.0
+        frozen.append(i) if diff(grab(s), grab(e)) < 1.5 else None
     cap.release()
     return {"ok": ok_duration and not frozen, "budget_s": round(budget_s, 2),
             "actual_s": round(actual_s, 2), "frozen": frozen}

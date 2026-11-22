@@ -254,3 +254,13 @@ def test_semantic_feedback_batches_all_lines(monkeypatch):
     assert any("第5行" in p and "对象X" in p for p in probs)         # 全局行号回映射
     assert any("第6行" in p and "对象Y" in p for p in probs)
     assert [r["i"] for r in inst._last_sem_rows] == list(range(6))   # 全覆盖不采样
+
+
+def test_feedback_improve_prompt_carries_contract():
+    """B1:反馈改写 prompt 必须携带常量契约+标记块+时间窗——否则改写产物被
+    渲染前审计丢弃,语义重写再度空转(单测假 LLM 恰好合规掩盖了此洞)。"""
+    from prompts import get_feedback_improve_code
+    p = get_feedback_improve_code(feedback="[SEMANTIC] x", code="LINE_FRAMES = [30]\nclass A: pass")
+    assert "LINE_FRAMES" in p and "FRAME_END" in p               # 常量契约
+    assert "Lecture Line" in p                                    # 标记块结构
+    assert "时间" in p or "帧" in p                                # 时间窗约束

@@ -83,10 +83,15 @@ def get_feedback_improve_code(feedback, code):
     return f"""
 You are a Manim v0.19.0 educational animation expert.
 
-MUST KEEP (MANDATORY):
+MUST KEEP (MANDATORY, 违反则改写作废):
 - Based on the following feedback, improve the current Manim code.
 - Use light colors in the animations or labels!
 - Do not apply any animation to the lecture lines except for color changes; their size and position must remain unchanged.
+- **常量契约**: 保留代码顶部的 `LINE_FRAMES = [...]`、`FRAME_END` 常量原样不变,且所有
+  时间/等待仍由这些常量表达式推导(如 `sum(LINE_FRAMES[:i]) / FPS`),不得改为字面量。
+- **标记块结构**: 保留每个 `# === Animation for Lecture Line N ===` 注释分块,每行讲稿恰好一个块,
+  块数与讲稿行数一致;反馈指向第 N 行时,只重写对应块。
+- **时间窗**: 每行的动画必须留在自己的时间窗内(由 LINE_FRAMES 推导),总时长精确等于 FRAME_END。
 - Output only the updated full Python code. No explanation.
 
 Feedback:
