@@ -267,6 +267,15 @@ def add_section(request: Request, prefix: str, name: str):
     engine = _outline(d).get("engine", "manim")
     f = _section_code_file(d, engine, sid)
     f.write_text(_template(engine, n), encoding="utf-8")
+    # delete_section 会同步删 storyboard 条目,加节必须补回,否则 storyboard 空壳致 code_only 无节可渲
+    sb = d / "storyboard.json"
+    try:
+        data = json.loads(sb.read_text(encoding="utf-8")) if sb.exists() else {"sections": []}
+    except json.JSONDecodeError:
+        data = {"sections": []}
+    data.setdefault("sections", []).append(
+        {"id": sid, "title": sid, "lecture_lines": [], "animations": []})
+    sb.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"id": sid, "file": f.name}
 
 

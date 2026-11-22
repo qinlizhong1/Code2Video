@@ -277,12 +277,15 @@ const ManualPage = {
       const i = p.indexOf("CASES/");
       return i >= 0 ? p.slice(i + "CASES/".length) : p;
     }
-    function lintText(s) {
+    function contractState(s) {
       const n = (s.id.match(/(\d+)$/) || [0, ""])[1];
-      const ok1 = s.code.includes(`Section${n}Scene`);
-      const ok2 = s.code.includes("LINE_FRAMES");
-      if (ok1 && ok2) return "✅ 契约完整";
-      return `💡 建议:类名 Section${n}Scene${ok1 ? "" : "(缺失)"} · LINE_FRAMES${ok2 ? "" : "(缺失)"}`;
+      const sceneOk = s.code.includes(`Section${n}Scene`);
+      return { n, sceneOk, framesOk: s.code.includes("LINE_FRAMES") };
+    }
+    function lintText(s) {
+      const { n, sceneOk, framesOk } = contractState(s);
+      if (sceneOk && framesOk) return "✅ 契约完整";
+      return `💡 建议:类名 Section${n}Scene${sceneOk ? "" : "(缺失)"} · LINE_FRAMES${framesOk ? "" : "(缺失)"}`;
     }
     function caseDir() { return cur.value.prefix + "/" + cur.value.name; }
 
@@ -293,7 +296,7 @@ const ManualPage = {
       const r = await fetch("/api/manual/cases/" + encodeURIComponent(prefix) + "/" + encodeURIComponent(name));
       if (!r.ok) { alert("打开失败(" + r.status + "): " + name + "\n若持续出现,请硬刷新页面(Cmd+Shift+R)获取最新版本。"); return; }
       const data = await r.json();
-      data.sections.forEach(s => { s.savedMsg = ""; });
+      data.sections.forEach(s => { s.savedMsg = ""; s._loaded = s.code; });
       detail.value = Vue.reactive(data);
       cur.value = { prefix, name };
       showProds.value = false;
@@ -374,7 +377,31 @@ const ManualPage = {
       setTimeout(tick, 2500);
     }
 
+    async function saveDirtySections() {
+      const failed = [];
+      for (const s of detail.value.sections) {
+        if (s.code === s._loaded) continue;   // 未改动不写盘,避免 mtime 无谓刷新破坏渲染增量
+        const r = await fetch(`/api/manual/cases/${encodeURIComponent(cur.value.prefix)}/${encodeURIComponent(cur.value.name)}/sections/${s.id}`, {
+          method: "PUT", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: s.code }),
+        });
+        if (r.ok) { s._loaded = s.code; s.savedMsg = "已自动保存 " + new Date().toLocaleTimeString(); }
+        else failed.push(s.id);
+      }
+      return failed;
+    }
+
     async function render() {
+      const bad = detail.value.sections.filter(s => !contractState(s).sceneOk);
+      if (bad.length) {
+        alert("已拦截:以下节缺少类名契约,粘贴可能不完整,渲染必失败——\n" +
+              bad.map(s => `${s.id}(需类名 Section${contractState(s).n}Scene)`).join("\n"));
+        return;
+      }
+      const noFrames = detail.value.sections.filter(s => !contractState(s).framesOk);
+      if (noFrames.length && !confirm(`${noFrames.map(s => s.id).join("、")} 缺少 LINE_FRAMES,逐句字幕将不对齐,仍要渲染?`)) return;
+      const saveFailed = await saveDirtySections();
+      if (saveFailed.length) { alert("自动保存失败,已取消渲染: " + saveFailed.join("、")); return; }
       const r = await fetch("/api/jobs/code_only", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ case_dir: caseDir(), force: forceRender.value }),
@@ -384,6 +411,8 @@ const ManualPage = {
       poll(job_id, "code_only 渲染中…", refresh);
     }
     async function voice() {
+      const saveFailed = await saveDirtySections();   // 配音任务结束同样会整页刷新,先保住未保存编辑
+      if (saveFailed.length) { alert("自动保存失败,已取消配音: " + saveFailed.join("、")); return; }
       const r = await fetch("/api/jobs/postprocess", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ case_dir: caseDir() }),

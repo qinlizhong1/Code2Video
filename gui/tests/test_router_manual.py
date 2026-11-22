@@ -88,6 +88,21 @@ def test_delete_section_syncs_storyboard(client, tmp_path):
     assert ids == ["section_2"]                              # storyboard 同步移除
 
 
+def test_add_section_restores_storyboard_entry(client, tmp_path):
+    """删节同步删 storyboard 条目,加节必须补回——否则 storyboard 空壳,
+    code_only 报『sections 为空』且永不自愈(实测 kafka case 删节再加节后渲染全挂)。"""
+    import json
+    _mk(client)
+    sb = tmp_path / "HAND/demo/storyboard.json"
+    sb.write_text(json.dumps({"sections": [
+        {"id": "section_1", "title": "一", "lecture_lines": [], "animations": []}]}, ensure_ascii=False))
+    client.put("/api/manual/cases/HAND/demo/sections/section_1", json={"code": "x"})
+    assert client.delete("/api/manual/cases/HAND/demo/sections/section_1").status_code == 200
+    r = client.post("/api/manual/cases/HAND/demo/sections").json()
+    data = json.loads(sb.read_text(encoding="utf-8"))
+    assert [s["id"] for s in data["sections"]] == [r["id"]]  # 加节补回条目,删→加往返可渲
+
+
 def _mk_script(client, tmp_path, name="s1", n=1):
     import json
     data = {"topic": "T", "sections": [
