@@ -130,3 +130,41 @@ def test_section_narration_lines_loads_case_script_for_worker(tmp_path):
     got = inst._section_narration_lines(sec)
     assert got == ["当 CPU 需要读取一个数据时,它会首先检查 L1 Cache。"]   # 全句,非要点
     assert inst.narration_script is not None                                 # 已加载并缓存
+
+
+def test_semantic_feedback_bypasses_rule_modifier(tmp_path, monkeypatch):
+    """A1:[SEMANTIC] 反馈必须走 LLM 重写——GridCodeModifier 只认排版型 Solution,
+    原实现把原代码原样写回(语义重写自始空转)。"""
+    import agent as a
+    inst = TeachingVideoAgent.__new__(TeachingVideoAgent)
+    inst.cfg = RunConfig(); inst.output_dir = tmp_path
+    inst.section_timelines = {}; inst.section_videos = {}
+    inst.learning_topic = "t"; inst._timing_retried = set()
+    inst.max_code_token_length = 10000
+    inst.section_codes = {"section_1": "LINE_FRAMES = [30, 40]\nclass Old: pass"}
+    (tmp_path / "section_1.py").write_text("LINE_FRAMES = [30, 40]\nclass Old: pass", encoding="utf-8")
+    sec = type("S", (), {"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], "animations": ["x", "y"]})()
+
+    calls = {"llm": 0}
+
+    class Resp:
+        def __init__(self, text):
+            class M: content = text
+            class C: message = M()
+            self.choices = [C()]
+
+    def fake_api(prompt, max_tokens=10000):
+        calls["llm"] += 1
+        assert "SEMANTIC" in prompt or "画面不匹配" in prompt   # 语义问题必须进 LLM prompt
+        return Resp("```python\nLINE_FRAMES = [30, 40]\nFRAME_END = 99\n"
+                    "_w = sum(LINE_FRAMES)\n"
+                    "# === Animation for Lecture Line 1: a ===\nclass New1: pass\n"
+                    "# === Animation for Lecture Line 2: b ===\nclass New2: pass\n```")
+
+    inst.API = fake_api
+    monkeypatch.setattr(a.TeachingVideoAgent, "_request_api_and_track_tokens",
+                        lambda self, prompt, max_tokens=10000: fake_api(prompt))
+    out = inst.generate_section_code(sec, attempt=1, feedback_improvements=[
+        "[SEMANTIC] Problem: 第1行讲稿「a」画面不匹配; Solution: 按讲稿语义重写这一段动画"])
+    assert "class New1" in out and "class Old" not in out        # 真的重写了
+    assert calls["llm"] >= 1

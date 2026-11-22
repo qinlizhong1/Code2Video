@@ -709,19 +709,24 @@ class TeachingVideoAgent:
         # Add MLLM feedback and improvement suggestions
         if feedback_improvements:
             current_code = self.section_codes.get(section.id, "")
-            try:
-                modifier = GridCodeModifier(current_code)
-                modified_code = modifier.parse_feedback_and_modify(feedback_improvements)
-                with open(code_file, "w", encoding="utf-8") as f:
-                    f.write(modified_code)
+            # GridCodeModifier 只认排版型 Solution(line N + place_at_grid);
+            # 语义类反馈([SEMANTIC])走它等于原样写回(空转),必须直接进 LLM 重写
+            rule_based_ok = not any("[SEMANTIC]" in str(f) for f in feedback_improvements)
+            if rule_based_ok:
+                try:
+                    modifier = GridCodeModifier(current_code)
+                    modified_code = modifier.parse_feedback_and_modify(feedback_improvements)
+                    with open(code_file, "w", encoding="utf-8") as f:
+                        f.write(modified_code)
 
-                self.section_codes[section.id] = modified_code
-                return modified_code
-            except Exception as e:
-                print(f"⚠️ GridCodeModifier failed, falling back to original code: {e}")
-                code_gen_prompt = get_feedback_improve_code(
-                    feedback=get_feedback_list_prefix(feedback_improvements), code=current_code
-                )
+                    self.section_codes[section.id] = modified_code
+                    return modified_code
+                except Exception as e:
+                    print(f"⚠️ GridCodeModifier failed, falling back to original code: {e}")
+            code_gen_prompt = get_feedback_improve_code(
+                feedback=get_feedback_list_prefix(feedback_improvements), code=current_code
+            )
+            line_frames = None   # 反馈改写路径不做帧预算注入/守卫(重写沿用原常量)
 
         else:
             scene_name = f"{section.id.title().replace('_', '')}Scene"
