@@ -15,6 +15,15 @@ def _jobs(request: Request):
     return request.app.state.jobs
 
 
+def _settings_voice(request: Request) -> str:
+    """设置页音色(缺省晓晓);预合成与配音共用,否则预算与配音语速不一致。"""
+    try:
+        from routers.settings import _load_gui
+        return _load_gui(request).get("tts_voice") or "zh-CN-XiaoxiaoNeural"
+    except Exception:
+        return "zh-CN-XiaoxiaoNeural"
+
+
 def _resolve_case(request: Request, case_dir: str) -> str:
     """Resolve a case dir inside the CASES root; reject escapes."""
     root = Path(request.app.state.cases_root).resolve()
@@ -42,6 +51,9 @@ def start_pipeline(request: Request, body: dict):
     ]
     if engine != "manim":
         cmd += ["--engine", engine]
+    voice = _settings_voice(request)
+    if voice != "zh-CN-XiaoxiaoNeural":
+        cmd += ["--tts_voice", voice]
     if body.get("lecture_panel"):
         cmd += ["--lecture_panel"]
     try:
@@ -56,6 +68,9 @@ def start_postprocess(request: Request, body: dict):
     case = _resolve_case(request, body["case_dir"])
     tts_cache = str(Path(request.app.state.cases_root).parent / "tts_cache")
     cmd = [request.app.state.venv_py, "postprocess_voice.py", case, "--tts-cache", tts_cache]
+    voice = _settings_voice(request)
+    if voice != "zh-CN-XiaoxiaoNeural":
+        cmd += ["--voice", voice]
     try:
         job_id = _jobs(request).start("postprocess", cmd, mutex="postprocess")
     except MutexHeldError as e:

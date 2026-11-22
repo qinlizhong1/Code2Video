@@ -88,7 +88,7 @@ def _timing_agent(tmp_path, override_frames):
 def test_section_timing_rejects_poisoned_override(tmp_path, monkeypatch):
     """override 与 TTS 预算偏差超 25% 视为污染,回退 TTS 预算(防跨轮残留劫持)。"""
     inst = _timing_agent(tmp_path, [40, 492])          # 492 帧巨窗 = 污染形状
-    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines: [3.0, 3.0])
+    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines, voice=None: [3.0, 3.0])
     frames, _ = inst.section_timing(
         type("S", (), {"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], "animations": []})())
     assert frames == [max(1, round(3.35 * 15))] * 2    # TTS 预算(3.0+0.35 gap)
@@ -98,7 +98,7 @@ def test_section_timing_rejects_poisoned_override(tmp_path, monkeypatch):
 
 def test_section_timing_accepts_sane_override(tmp_path, monkeypatch):
     inst = _timing_agent(tmp_path, [50, 48])           # 与 TTS 预算 ~±10%
-    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines: [3.0, 3.0])
+    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines, voice=None: [3.0, 3.0])
     frames, _ = inst.section_timing(
         type("S", (), {"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], "animations": []})())
     assert frames == [50, 48]
@@ -106,7 +106,7 @@ def test_section_timing_accepts_sane_override(tmp_path, monkeypatch):
 
 
 def test_section_timing_keeps_override_when_tts_fails(tmp_path, monkeypatch):
-    def boom(lines):
+    def boom(lines, voice=None):
         raise RuntimeError("tts down")
     inst = _timing_agent(tmp_path, [50, 48])
     monkeypatch.setattr(agent, "narration_line_seconds", boom)

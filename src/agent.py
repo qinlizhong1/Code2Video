@@ -350,6 +350,7 @@ def clear_stale_output(output_dir, section_id: str, scene_name: str) -> list:
 class RunConfig:
     use_feedback: bool = True
     use_assets: bool = True
+    tts_voice: str = TTS_VOICE_DEFAULT
     api: Callable = None
     feedback_rounds: int = 2
     iconfinder_api_key: str = ""
@@ -979,6 +980,9 @@ class TeachingVideoAgent:
                     return s["lines"]
         return section.lecture_lines
 
+    def _tts_voice(self) -> str:
+        return getattr(getattr(self, "cfg", None), "tts_voice", None) or TTS_VOICE_DEFAULT
+
     def section_timing(self, section: Section) -> tuple[list | None, int]:
         """逐行帧预算(三引擎统一);优先人工 override(须过 TTS 对账),回退 TTS 实测,再回退固定 150。"""
         lines = self._section_narration_lines(section)
@@ -988,7 +992,7 @@ class TeachingVideoAgent:
             frames = [int(f) for f in ov["line_frames"]]
             poisoned = False
             try:
-                tts_frames, _ = frame_budget(narration_line_seconds(lines))
+                tts_frames, _ = frame_budget(narration_line_seconds(lines, voice=self._tts_voice()))
                 ratio = sum(frames) / max(sum(tts_frames), 1)
                 if not 0.75 <= ratio <= 1.25:
                     print(f"⚠️ {section.id} override 帧表({sum(frames)}帧)与 TTS 预算({sum(tts_frames)}帧)偏差 {ratio:.0%},疑似污染,回退 TTS 预算")
@@ -1006,7 +1010,7 @@ class TeachingVideoAgent:
             if len(lines) != len(section.lecture_lines):
                 print(f"⚠️ {section.id} 讲稿行数({len(lines)})与 storyboard({len(section.lecture_lines)})不一致,回退固定 150 帧")
                 return None, 150
-            return frame_budget(narration_line_seconds(lines))
+            return frame_budget(narration_line_seconds(lines, voice=self._tts_voice()))
         except Exception as e:
             print(f"⚠️ TTS 预合成失败({e}),回退固定 150 帧")
             return None, 150
@@ -1712,6 +1716,7 @@ def build_and_parse_args():
     parser.add_argument("--line_frames", type=str, default=None, help="comma-separated per-line frames for --retime_section, e.g. 30,40,50")
     parser.add_argument("--case_dir", type=str, default=None, help="case directory for --regen_section/--retime_section/--code_only")
     parser.add_argument("--code_only", action="store_true", help="手工代码直渲(渲染+合并无声片,零 LLM)")
+    parser.add_argument("--tts_voice", default=TTS_VOICE_DEFAULT, help="TTS 预合成音色(与配音一致,否则预算语速不符)")
     parser.add_argument("--force_code_render", action="store_true", help="code_only 忽略增量全量重渲")
     parser.add_argument("--engine", choices=["manim", "blender", "remotion"], default="manim", help="rendering engine for section code + render loop")
     parser.add_argument("--lecture_panel", action="store_true", help="显示左侧讲义栏(默认纯净模式:无讲义栏,动画居中全屏)")
@@ -1858,6 +1863,7 @@ if __name__ == "__main__":
         max_feedback_gen_code_tries=args.max_feedback_gen_code_tries,
         max_mllm_fix_bugs_tries=args.max_mllm_fix_bugs_tries,
         feedback_rounds=args.feedback_rounds,
+        tts_voice=args.tts_voice,
         script_file=str(args.script_file) if args.script_file else "",
         engine=args.engine,
         max_semantic_rewrites=args.max_semantic_rewrites,

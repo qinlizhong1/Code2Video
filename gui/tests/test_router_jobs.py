@@ -205,3 +205,23 @@ def test_pipeline_feedback_default_on(client):
     client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "PD"})
     cmd = client.app.state.fake.calls[0]["cmd"]
     assert "--use_feedback" in cmd and "--no_feedback" not in cmd   # API 默认与前端表单一致
+
+
+def test_jobs_pass_settings_voice(client, tmp_path, monkeypatch):
+    """A4:设置页音色须传导到管线预合成(--tts_voice)与配音(--voice),否则预算与配音语速不一致。"""
+    import json
+    settings = tmp_path / "gui_settings.json"
+    settings.write_text(json.dumps({"tts_voice": "zh-CN-YunyangNeural"}), encoding="utf-8")
+    (tmp_path / "CASES" / "HAND").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "CASES" / "HAND" / "demo").mkdir()
+    (tmp_path / "CASES" / "HAND" / "demo" / "outline.json").write_text('{"topic": "T"}')
+    from routers import jobs as rj
+    monkeypatch.setattr(rj, "_settings_voice", lambda request: "zh-CN-YunyangNeural")
+    r = client.post("/api/jobs/pipeline", json={"script_name": "s1.json", "prefix": "PV"})
+    cmd = client.app.state.fake.calls[0]["cmd"]
+    i = cmd.index("--tts_voice")
+    assert cmd[i + 1] == "zh-CN-YunyangNeural"
+    r2 = client.post("/api/jobs/postprocess", json={"case_dir": "HAND/demo"})
+    cmd2 = client.app.state.fake.calls[1]["cmd"]
+    j = cmd2.index("--voice")
+    assert cmd2[j + 1] == "zh-CN-YunyangNeural"

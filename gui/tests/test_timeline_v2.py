@@ -55,7 +55,7 @@ def test_override_roundtrip_and_guard(tmp_path):
 
 
 def test_section_timing_prefers_override(monkeypatch, tmp_path):
-    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines: [2.4, 2.4])
+    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines, voice=None: [2.4, 2.4])
     save_override(tmp_path, "section_1", [45, 44], n_lines=2)  # 89 帧 vs TTS 预算 82 帧(+9%,过对账)
     inst = TeachingVideoAgent.__new__(TeachingVideoAgent)
     inst.cfg = RunConfig(); inst.output_dir = tmp_path; inst.section_timelines = {}
@@ -67,7 +67,7 @@ def test_section_timing_prefers_override(monkeypatch, tmp_path):
 
 
 def test_section_timing_stale_override_ignored(monkeypatch, tmp_path):
-    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines: [2.4, 2.4])
+    monkeypatch.setattr(agent, "narration_line_seconds", lambda lines, voice=None: [2.4, 2.4])
     save_override(tmp_path, "section_1", [20], n_lines=1)  # 行数过期
     inst = TeachingVideoAgent.__new__(TeachingVideoAgent)
     inst.cfg = RunConfig(); inst.output_dir = tmp_path; inst.section_timelines = {}
