@@ -90,11 +90,6 @@ def semantic_sample_indices(n_lines: int) -> list:
     return sorted({round(i * (n_lines - 1) / 4) for i in range(5)})
 
 
-def semantic_frame_times(duration_s: float, n_lines: int) -> list:
-    """每行时间窗的中点抽帧,与 semantic_sample_indices 的采样行一一对应。"""
-    return [(i + 0.5) * duration_s / n_lines for i in semantic_sample_indices(n_lines)]
-
-
 def semantic_line_times(line_frames, duration_s: float, n_lines: int, fps: int = 15) -> list:
     """语义轮抽帧时刻:有真实帧预算用各行窗中点(累计帧/fps),否则等分兜底。"""
     if line_frames and len(line_frames) == n_lines:
@@ -1156,6 +1151,17 @@ class TeachingVideoAgent:
             )
             success = self.debug_and_fix_code(section.id, max_fix_attempts=self.max_mllm_fix_bugs_tries)
             if success:
+                # 改写可能破坏时间契约:复查 timing(非致命)+ 刷新 timeline
+                timing = self.section_timelines.get(section.id)
+                video = self.section_videos.get(section.id)
+                if timing and timing.get("line_frames") and video:
+                    try:
+                        r = check_section_timing(video, timing["line_frames"], timing["fps"])
+                        if not r["ok"]:
+                            print(f"⏱ {self.learning_topic} {section.id} 改写后时间检查未过:{r}")
+                        self._record_timeline(section.id, video)
+                    except Exception as e:
+                        print(f"⚠️ {section.id} 改写后复查异常({e})")
                 optimized_output_dir = self.output_dir / "optimized_videos"
                 optimized_output_dir.mkdir(exist_ok=True)
                 optimized_video_path = optimized_output_dir / f"{section.id}_optimized.mp4"

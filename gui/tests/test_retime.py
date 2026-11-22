@@ -168,3 +168,39 @@ def test_semantic_feedback_bypasses_rule_modifier(tmp_path, monkeypatch):
         "[SEMANTIC] Problem: 第1行讲稿「a」画面不匹配; Solution: 按讲稿语义重写这一段动画"])
     assert "class New1" in out and "class Old" not in out        # 真的重写了
     assert calls["llm"] >= 1
+
+
+def test_optimize_rechecks_timing_after_rewrite(monkeypatch, tmp_path):
+    """B3:语义改写渲染成功后须复查 timing 并刷新 timeline(改写可能破坏时间契约)。"""
+    inst = TeachingVideoAgent.__new__(TeachingVideoAgent)
+    inst.cfg = RunConfig(); inst.output_dir = tmp_path
+    inst.section_timelines = {"section_1": {"lines": ["a", "b"], "line_frames": [30, 40],
+                                            "frame_end": 79, "fps": 15}}
+    inst.section_videos = {}; inst.section_codes = {"section_1": "x"}
+    inst.learning_topic = "t"; inst._timing_retried = set()
+    inst.max_feedback_gen_code_tries = 1; inst.max_mllm_fix_bugs_tries = 1
+    inst.video_feedbacks = {}
+
+    calls = {"gen": 0, "fix": 0, "timing": 0, "record": 0}
+
+    monkeypatch.setattr(TeachingVideoAgent, "generate_section_code",
+                        lambda self, section, attempt=1, feedback_improvements=None: calls.__setitem__("gen", calls["gen"] + 1) or "new")
+    monkeypatch.setattr(TeachingVideoAgent, "debug_and_fix_code",
+                        lambda self, sid, max_fix_attempts=3: calls.__setitem__("fix", calls["fix"] + 1) or True)
+    monkeypatch.setattr(agent, "check_section_timing",
+                        lambda v, f, fps=15: calls.__setitem__("timing", calls["timing"] + 1) or {"ok": True})
+    monkeypatch.setattr(TeachingVideoAgent, "_record_timeline",
+                        lambda self, sid, video: calls.__setitem__("record", calls["record"] + 1))
+    inst.section_videos["section_1"] = str(tmp_path / "v.mp4")
+    (tmp_path / "v.mp4").write_bytes(b"v")
+
+    class FB:
+        has_issues = True
+        suggested_improvements = ["[SEMANTIC] x"]
+
+    sec = type("S", (), {"id": "section_1", "title": "t", "lecture_lines": ["a", "b"], "animations": []})()
+    ok = inst.optimize_with_feedback(sec, FB())
+    assert ok is True
+    assert calls["gen"] == 1 and calls["fix"] == 1
+    assert calls["timing"] == 1        # 改写后复查(旧实现不复查)
+    assert calls["record"] == 1        # timeline 刷新
