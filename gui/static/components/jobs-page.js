@@ -5,7 +5,7 @@ const JobsPage = {
   <p class="subtitle">从讲稿生成视频 → 配音字幕,全程在此跟踪;任务在后台运行,关闭浏览器不影响。</p>
 
   <div class="card">
-    <div class="row">
+    <div class="row" style="flex-wrap:wrap">
       <span>讲稿:</span>
       <select v-model="form.script_name" style="min-width:220px">
         <option v-for="s in scripts" :value="s.name">{{ s.topic }}({{ s.sections }}节)</option>
@@ -16,8 +16,7 @@ const JobsPage = {
         <option value="blender">Blender(3D)</option>
         <option value="remotion">Remotion(图文排版)</option>
       </select>
-      <span>输出前缀:</span>
-      <input v-model="form.prefix" placeholder="如 V1">
+      <span class="row" style="gap:4px;flex-wrap:nowrap"><span>输出前缀:</span><input v-model="form.prefix" placeholder="如 V1"></span>
       <label class="row" style="gap:4px"><input type="checkbox" v-model="form.feedback"> Critic 反馈(更慢,排版更优)</label>
       <label class="row" style="gap:4px" title="纯净模式:画面不显示左侧讲义文字,动画居中全屏"><input type="checkbox" v-model="form.clean"> 纯净模式(无讲义栏)</label>
       <button class="primary" :disabled="!form.script_name || starting" @click="startPipeline">{{ starting ? '启动中…' : '▶ 开始生成' }}</button>
