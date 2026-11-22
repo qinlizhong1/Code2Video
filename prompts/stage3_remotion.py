@@ -10,12 +10,20 @@ const t = useTeach(LINES.length)
 
 组件(SVG 坐标系,x 右 y 下,画布 854×480,动画区原点约在 (420, 380)):
 <Teach title lines>{...原语}</Teach>   外框:左侧讲义栏(自动高亮当前行)+SVG 画布
-<Arrow x1 y1 x2 y2 color opacity/>     箭头(向量)
+<Arrow x1 y1 x2 y2 color opacity dashed/>  箭头(向量)
 <Axes2d x y size color/>               平面坐标轴(默认原点在动画区)
 <Square x y size color opacity/>       方块(中心定位)
 <Circle x y r color opacity/>          圆(中心定位)
 <Label x y text color fontSize opacity/> 文本标签(支持中文)
 <Cam t0 t1 x0 y0 z0 x1 y1 z1>…</Cam>     镜头移动/变焦(包住动画元素,画布中心支点,z=缩放)
+CS 域原语(拓扑/层级/队列类内容优先使用——几何、避让、标签归属全部自动):
+<TopologyGraph nodes edges x y width height highlight opacity/>
+  nodes:[{{id,label,col,kind:"client|server|store|plain",slots:["P0",…]}}](col 列号,同列自动竖排)
+  edges:[{{from,to,label,packet,color,dashed}}];packet=0..1 消息包沿边飞行位置(t.lerp 驱动)
+<StackedLayers layers x y width layerH gap highlight opacity/>
+  layers:["L1 Cache",…] 或 [{{label,sub}}];自上而下堆叠,highlight=层号
+<BufferQueue items capacity title x y highlight opacity/>
+  items:["msg1",…];capacity 自动补虚线空格;右端箭头=出队方向
 """
 
 
@@ -55,6 +63,9 @@ Generate ONE self-contained entry file for a teaching section.
 4. 箭头锚点:<Arrow> 两端锚在所连形状边缘(形状中心坐标沿连线方向 ± size/2 或 ± r),
    不指向中心、不穿入形状内部;动作 <Label> 放箭头两端点中值旁。
 5. 密度上限:任意帧 opacity>0 的动画元素(<Axes2d> 除外)不超过 6 个,超员先把旧元素 opacity 收 0。
+6. 拓扑/层级/队列类结构(客户端-服务端、集群、缓存层级、消息批次等)一律优先用 CS 域原语
+   (<TopologyGraph>/<StackedLayers>/<BufferQueue>)搭建,禁止用 <Square>/<Arrow> 手拼这类结构
+   ——原语自动算坐标与标签归属,手拼必踩重叠/错位。
 
 ## 本节内容
 - Section id: {section.id}(Composition id 必须是 "{scene_id}")

@@ -99,8 +99,8 @@ export const Teach: React.FC<{
 };
 
 export const Arrow: React.FC<{
-  x1: number; y1: number; x2: number; y2: number; color?: string; opacity?: number;
-}> = ({ x1, y1, x2, y2, color = "#4a90e2", opacity = 1 }) => {
+  x1: number; y1: number; x2: number; y2: number; color?: string; opacity?: number; dashed?: boolean;
+}> = ({ x1, y1, x2, y2, color = "#4a90e2", opacity = 1, dashed = false }) => {
   const dx = x2 - x1, dy = y2 - y1;
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx / len, uy = dy / len;
@@ -109,7 +109,8 @@ export const Arrow: React.FC<{
   const px = -uy, py = ux;
   return (
     <g opacity={opacity}>
-      <line x1={x1} y1={y1} x2={bx} y2={by} stroke={color} strokeWidth={4} strokeLinecap="round" />
+      <line x1={x1} y1={y1} x2={bx} y2={by} stroke={color} strokeWidth={4} strokeLinecap="round"
+            strokeDasharray={dashed ? "7 6" : undefined} />
       <polygon points={`${x2},${y2} ${bx + px * 5},${by + py * 5} ${bx - px * 5},${by - py * 5}`} fill={color} />
     </g>
   );
@@ -153,4 +154,211 @@ export const Cam: React.FC<{
   const k = interpolate(frame, [t0, t1], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   const cx = x0 + (x1 - x0) * k, cy = y0 + (y1 - y0) * k, z = z0 + (z1 - z0) * k;
   return <g transform={`translate(${WIDTH / 2 - cx * z}, ${HEIGHT / 2 - cy * z}) scale(${z})`}>{children}</g>;
+};
+
+// ───────── CS 域原语:拓扑图 / 层级堆叠 / 缓冲队列 ─────────
+// 声明式:只描述"有什么"(数据),坐标、避让、标签归属由组件内部计算;
+// 动画值(packet/opacity/highlight)仍由外部 t.lerp 驱动,保持纯函数渲染。
+
+type TGNode = {
+  id: string;
+  label: string;
+  col?: number;                                   // 列号(0 起,同列自动竖排)
+  kind?: "client" | "server" | "store" | "plain"; // 配色语义
+  slots?: string[];                               // 节点内小格子(分区/分片)
+};
+
+type TGEdge = {
+  from: string;
+  to: string;
+  label?: string;
+  packet?: number;                                // 0..1 消息包沿边位置(t.lerp 驱动)
+  color?: string;
+  dashed?: boolean;
+};
+
+const KIND_COLORS: Record<string, string> = {
+  client: "#4a90e2", server: "#e2954a", store: "#4a9d6f", plain: "#8a93a6",
+};
+
+const NODE_W = 104;
+const nodeBoxH = (slots?: string[]) => 36 + (slots && slots.length ? 16 + Math.ceil(slots.length / 4) * 18 : 0);
+
+// 线段与节点边框交点:箭头永远锚在形状边缘,不穿入内部(排版纪律的构造性实现)
+function borderPoint(cx: number, cy: number, w: number, h: number, tx: number, ty: number): [number, number] {
+  const dx = tx - cx, dy = ty - cy;
+  if (dx === 0 && dy === 0) return [cx + w / 2, cy];
+  const sx = dx !== 0 ? (w / 2) / Math.abs(dx) : Infinity;
+  const sy = dy !== 0 ? (h / 2) / Math.abs(dy) : Infinity;
+  const s = Math.min(sx, sy);
+  return [cx + dx * s, cy + dy * s];
+}
+
+export const TopologyGraph: React.FC<{
+  nodes: TGNode[];
+  edges: TGEdge[];
+  x?: number; y?: number; width?: number; height?: number;
+  highlight?: string;
+  opacity?: number;
+}> = ({ nodes, edges, x = WIDTH / 2, y = HEIGHT / 2, width = 760, height = 400, highlight, opacity = 1 }) => {
+  const colOf = (n: TGNode) => n.col ?? 0;
+  const nCols = Math.max(1, ...nodes.map((n) => colOf(n) + 1));
+  const colX = (c: number) => x - width / 2 + (width * (c + 0.5)) / nCols;
+
+  const layout: Record<string, { cx: number; cy: number; h: number }> = {};
+  for (let c = 0; c < nCols; c++) {
+    const members = nodes.filter((n) => colOf(n) === c);
+    const gap = members.length > 1 ? Math.max(18, (height - members.reduce((s, n) => s + nodeBoxH(n.slots), 0)) / (members.length - 1)) : 0;
+    const totalH = members.reduce((s, n) => s + nodeBoxH(n.slots), 0) + gap * (members.length - 1);
+    let cursor = y - totalH / 2;
+    for (const n of members) {
+      const h = nodeBoxH(n.slots);
+      layout[n.id] = { cx: colX(c), cy: cursor + h / 2, h };
+      cursor += h + gap;
+    }
+  }
+
+  return (
+    <g opacity={opacity}>
+      {edges.map((e, i) => {
+        const a = layout[e.from], b = layout[e.to];
+        if (!a || !b) return null;
+        const color = e.color ?? "#9aa5b8";
+        const [x1, y1] = borderPoint(a.cx, a.cy, NODE_W, a.h, b.cx, b.cy);
+        const [x2, y2] = borderPoint(b.cx, b.cy, NODE_W, b.h, a.cx, a.cy);
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+        const px = -(y2 - y1) / len, py = (x2 - x1) / len;
+        // 边标签选点:中点垂直偏移多档候选,避开两端节点盒(短边时 +14 会压进格子)
+        const inBox = (qx: number, qy: number) =>
+          [a, b].some((n) => Math.abs(qx - n.cx) < NODE_W / 2 + 10 && Math.abs(qy - n.cy) < n.h / 2 + 10);
+        let lx = mx + px * 16, ly = my + py * 16;
+        for (const d of [16, -16, 30, -30, 44]) {
+          const qx = mx + px * d, qy = my + py * d;
+          if (!inBox(qx, qy)) { lx = qx; ly = qy; break; }
+        }
+        const k = e.packet ?? -1;
+        return (
+          <g key={`e${i}`}>
+            <Arrow x1={x1} y1={y1} x2={x2} y2={y2} color={color} dashed={e.dashed} />
+            {e.label ? (
+              <text x={lx} y={ly + 4} fill="#c8d0dc" fontSize={12}
+                    fontFamily='"PingFang SC", system-ui' textAnchor="middle">{e.label}</text>
+            ) : null}
+            {k >= 0 && k <= 1 ? (
+              <g>
+                <circle cx={x1 + (x2 - x1) * k} cy={y1 + (y2 - y1) * k} r={9} fill={color} opacity={0.25} />
+                <circle cx={x1 + (x2 - x1) * k} cy={y1 + (y2 - y1) * k} r={5} fill={color} />
+              </g>
+            ) : null}
+          </g>
+        );
+      })}
+      {nodes.map((n) => {
+        const p = layout[n.id];
+        const color = KIND_COLORS[n.kind ?? "plain"];
+        const h = nodeBoxH(n.slots);
+        const rows = n.slots && n.slots.length ? Math.ceil(n.slots.length / 4) : 0;
+        return (
+          <g key={n.id}>
+            <rect x={p.cx - NODE_W / 2} y={p.cy - h / 2} width={NODE_W} height={h} rx={8}
+                  fill={color} fillOpacity={0.12} stroke={color} strokeWidth={2} />
+            {highlight === n.id ? (
+              <rect x={p.cx - NODE_W / 2 - 4} y={p.cy - h / 2 - 4} width={NODE_W + 8} height={h + 8} rx={11}
+                    fill="none" stroke="#f5b83d" strokeWidth={2.5} />
+            ) : null}
+            <text x={p.cx} y={p.cy - h / 2 + (rows ? 17 : h / 2 + 5)} fill="#e8eaf0" fontSize={14}
+                  fontFamily='"PingFang SC", system-ui' textAnchor="middle">{n.label}</text>
+            {(n.slots ?? []).map((s, j) => {
+              const row = Math.floor(j / 4), idx = j % 4;
+              const rowCount = Math.min(4, n.slots!.length - row * 4);
+              const cw = 22, cg = 4;
+              const rowW = rowCount * cw + (rowCount - 1) * cg;
+              const sx = p.cx - rowW / 2 + idx * (cw + cg);
+              const sy = p.cy - h / 2 + 30 + row * 18;
+              return (
+                <g key={j}>
+                  <rect x={sx} y={sy} width={cw} height={13} rx={2.5}
+                        fill={color} fillOpacity={0.25} stroke={color} strokeWidth={1} />
+                  <text x={sx + cw / 2} y={sy + 10.5} fill="#dfe4ee" fontSize={9}
+                        fontFamily='"PingFang SC", system-ui' textAnchor="middle">{s}</text>
+                </g>
+              );
+            })}
+          </g>
+        );
+      })}
+    </g>
+  );
+};
+
+export const StackedLayers: React.FC<{
+  layers: (string | { label: string; sub?: string })[];
+  x?: number; y?: number; width?: number; layerH?: number; gap?: number;
+  highlight?: number;
+  opacity?: number;
+}> = ({ layers, x = WIDTH / 2, y = HEIGHT / 2, width = 300, layerH = 36, gap = 10, highlight, opacity = 1 }) => {
+  const items = layers.map((l) => (typeof l === "string" ? { label: l } : l));
+  const totalH = items.length * layerH + (items.length - 1) * gap;
+  return (
+    <g opacity={opacity}>
+      {items.map((l, i) => {
+        const cy = y - totalH / 2 + i * (layerH + gap) + layerH / 2;
+        const hot = highlight === i;
+        return (
+          <g key={i}>
+            <rect x={x - width / 2} y={cy - layerH / 2} width={width} height={layerH} rx={7}
+                  fill="#4a90e2" fillOpacity={hot ? 0.3 : 0.12}
+                  stroke={hot ? "#f5b83d" : "#5b8dd6"} strokeWidth={hot ? 2.5 : 1.6} />
+            <text x={x} y={cy + (l.sub ? 0 : 5)} fill="#e8eaf0" fontSize={14}
+                  fontFamily='"PingFang SC", system-ui' textAnchor="middle">{l.label}</text>
+            {l.sub ? (
+              <text x={x} y={cy + 12} fill="#aab3c2" fontSize={10}
+                    fontFamily='"PingFang SC", system-ui' textAnchor="middle">{l.sub}</text>
+            ) : null}
+          </g>
+        );
+      })}
+    </g>
+  );
+};
+
+export const BufferQueue: React.FC<{
+  items: string[];
+  capacity?: number;
+  title?: string;
+  x?: number; y?: number; cellW?: number; cellH?: number;
+  highlight?: number;
+  opacity?: number;
+}> = ({ items, capacity, title, x = WIDTH / 2, y = HEIGHT / 2, cellW = 58, cellH = 34, highlight, opacity = 1 }) => {
+  const cells = Math.max(items.length, capacity ?? 0);
+  const totalW = cells * cellW + (cells - 1) * 6;
+  const x0 = x - totalW / 2;
+  return (
+    <g opacity={opacity}>
+      {title ? (
+        <text x={x} y={y - cellH / 2 - 14} fill="#aab3c2" fontSize={13}
+              fontFamily='"PingFang SC", system-ui' textAnchor="middle">{title}</text>
+      ) : null}
+      {Array.from({ length: cells }).map((_, i) => {
+        const cx = x0 + i * (cellW + 6) + cellW / 2;
+        const filled = i < items.length;
+        const hot = highlight === i;
+        return (
+          <g key={i}>
+            <rect x={cx - cellW / 2} y={y - cellH / 2} width={cellW} height={cellH} rx={5}
+                  fill={filled ? "#e2954a" : "none"} fillOpacity={0.16}
+                  stroke={hot ? "#f5b83d" : filled ? "#e2954a" : "#6b7688"}
+                  strokeWidth={hot ? 2.5 : 1.6}
+                  strokeDasharray={filled ? undefined : "5 4"} />
+            {filled ? (
+              <text x={cx} y={y + 5} fill="#e8eaf0" fontSize={12}
+                    fontFamily='"PingFang SC", system-ui' textAnchor="middle">{items[i]}</text>
+            ) : null}
+          </g>
+        );
+      })}
+      <Arrow x1={x + totalW / 2 + 10} y1={y} x2={x + totalW / 2 + 42} y2={y} color="#9aa5b8" />
+    </g>
+  );
 };
