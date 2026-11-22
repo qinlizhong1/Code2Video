@@ -177,7 +177,7 @@ def synthesize_storyboard_from_code(case_dir, engine: str) -> dict:
 def find_section_video(output_dir, section_id: str) -> Path | None:
     """定位该节已渲染视频(quality 优先级循环 + 旧版平铺布局兜底)。"""
     scene = f"{section_id.title().replace('_', '')}Scene.mp4"
-    for quality in ("1080p60", "720p30", "480p15"):
+    for quality in ("1080p15", "720p15", "1080p60", "720p30", "480p15"):
         p = Path(output_dir) / "media" / "videos" / section_id / quality / scene
         if p.exists():
             return p
@@ -316,18 +316,39 @@ class VideoFeedback:
     raw_response: Optional[str] = None
 
 
+RENDER_RESOLUTIONS = {"480p": (854, 480), "720p": (1280, 720), "1080p": (1920, 1080)}
+REMOTION_SCALES = {"480p": 1.0, "720p": 1.5, "1080p": 2.25}
+
+
+def _rewrite_blender_resolution(code_file: Path, w: int, h: int):
+    """把内联骨架的 RES_X,RES_Y 常量行改成目标分辨率(幂等;分辨率即渲染清晰度)。"""
+    txt = code_file.read_text(encoding="utf-8")
+    new = re.sub(r"^RES_X, RES_Y = \d+, \d+$", f"RES_X, RES_Y = {w}, {h}", txt, flags=re.MULTILINE)
+    if new != txt:
+        code_file.write_text(new, encoding="utf-8")
+
+
 def render_section_cmd(engine: str, code_file: str, scene_name: str, output_dir=None, entry=None,
-                       clean: bool = True):
-    """Returns (cmd, cwd): manim/blender run in the case dir; remotion runs in its npm project."""
+                       clean: bool = True, resolution: str = "480p"):
+    """Returns (cmd, cwd): manim/blender run in the case dir; remotion runs in its npm project.
+    resolution: 480p/720p/1080p,一律 15fps(LINE_FRAMES 契约不随清晰度变);
+    blender 通过重写 RES_X/RES_Y 常量注入,remotion 用 --scale 放大渲染。"""
+    w, h = RENDER_RESOLUTIONS.get(resolution, RENDER_RESOLUTIONS["480p"])
     if engine == "remotion":
-        out_abs = Path(output_dir) / "media" / "videos" / Path(code_file).stem / "480p15" / f"{scene_name}.mp4"
+        out_abs = Path(output_dir) / "media" / "videos" / Path(code_file).stem / f"{h}p15" / f"{scene_name}.mp4"
         cmd = ["node", "node_modules/.bin/remotion", "render", str(entry), scene_name,
                str(out_abs), "--codec=h264", "--log=error",
                "--props", json.dumps({"clean": bool(clean)})]
+        if REMOTION_SCALES.get(resolution, 1.0) != 1.0:
+            cmd += ["--scale", str(REMOTION_SCALES[resolution])]
         return cmd, REMOTION_DIR
     if engine == "blender":
+        if (w, h) != (854, 480):
+            _rewrite_blender_resolution(Path(output_dir) / code_file, w, h)
         return ["blender", "-b", "-P", code_file], output_dir
-    return ["manim", "-ql", str(code_file), scene_name], output_dir
+    if resolution == "480p":
+        return ["manim", "-ql", str(code_file), scene_name], output_dir
+    return ["manim", "-r", f"{w},{h}", "--fps", "15", str(code_file), scene_name], output_dir
 
 
 def check_engine(engine: str):
@@ -360,9 +381,10 @@ def clear_stale_output(output_dir, section_id: str, scene_name: str) -> list:
     """渲染前删除旧产物,防止失败渲染被旧 mp4 冒充(blender 脚本异常时退出码可能为 0)。"""
     removed = []
     candidates = [
-        Path(output_dir) / "media" / "videos" / section_id / "480p15" / f"{scene_name}.mp4",
-        Path(output_dir) / "media" / "videos" / "480p15" / f"{scene_name}.mp4",
+        Path(output_dir) / "media" / "videos" / section_id / q / f"{scene_name}.mp4"
+        for q in ("480p15", "720p15", "1080p15", "720p30", "1080p60")
     ]
+    candidates.append(Path(output_dir) / "media" / "videos" / "480p15" / f"{scene_name}.mp4")
     for p in candidates:
         if p.exists():
             p.unlink()
@@ -385,6 +407,7 @@ class RunConfig:
     max_feedback_gen_code_tries: int = 3
     max_mllm_fix_bugs_tries: int = 3
     engine: str = "manim"
+    resolution: str = "480p"
     max_semantic_rewrites: int = 2
     clean_mode: bool = True
     regen_instruction: str = ""
@@ -491,6 +514,7 @@ class TeachingVideoAgent:
             outline_data = {
                 "topic": script.get("topic", self.learning_topic),
                 "target_audience": script.get("target_audience", ""),
+                "resolution": getattr(self.cfg, "resolution", "480p"),
                 "sections": [
                     {"id": s["id"], "title": s["title"], "content": " ".join(s["lines"])}
                     for s in script["sections"]
@@ -847,7 +871,8 @@ class TeachingVideoAgent:
                 entry = stage_remotion_entry(self.output_dir, section_id) if engine == "remotion" else None
                 cmd, render_cwd = render_section_cmd(engine, code_file.name, scene_name,
                                                      output_dir=self.output_dir, entry=entry,
-                                                     clean=getattr(self.cfg, "clean_mode", True))
+                                                     clean=getattr(self.cfg, "clean_mode", True),
+                                                     resolution=getattr(self.cfg, "resolution", "480p"))
 
                 result = subprocess.run(cmd, capture_output=True, text=True, cwd=render_cwd, timeout=600)
 
@@ -1367,7 +1392,8 @@ class TeachingVideoAgent:
         entry = stage_remotion_entry(self.output_dir, section_id) if engine == "remotion" else None
         cmd, cwd = render_section_cmd(engine, code_file.name, scene_name,
                                       output_dir=self.output_dir, entry=entry,
-                                      clean=getattr(self.cfg, "clean_mode", True))
+                                      clean=getattr(self.cfg, "clean_mode", True),
+                                      resolution=getattr(self.cfg, "resolution", "480p"))
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=600)
         video_patterns = [
             self.output_dir / "media" / "videos" / code_file.stem / "480p15" / f"{scene_name}.mp4",
@@ -1440,7 +1466,8 @@ class TeachingVideoAgent:
             entry = stage_remotion_entry(self.output_dir, sec.id) if engine == "remotion" else None
             cmd, cwd = render_section_cmd(engine, code_file.name, scene_name,
                                           output_dir=self.output_dir, entry=entry,
-                                          clean=getattr(self.cfg, "clean_mode", True))
+                                          clean=getattr(self.cfg, "clean_mode", True),
+                                          resolution=getattr(self.cfg, "resolution", "480p"))
             result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=600)
             video = find_section_video(self.output_dir, sec.id)
             if result.returncode != 0 or not video:
@@ -1764,6 +1791,7 @@ def build_and_parse_args():
     parser.add_argument("--tts_voice", default=TTS_VOICE_DEFAULT, help="TTS 预合成音色(与配音一致,否则预算语速不符)")
     parser.add_argument("--force_code_render", action="store_true", help="code_only 忽略增量全量重渲")
     parser.add_argument("--engine", choices=["manim", "blender", "remotion"], default="manim", help="rendering engine for section code + render loop")
+    parser.add_argument("--resolution", choices=["480p", "720p", "1080p"], default="480p", help="render resolution (always 15fps; 720p≈2x render time, 1080p≈3-5x)")
     parser.add_argument("--lecture_panel", action="store_true", help="显示左侧讲义栏(默认纯净模式:无讲义栏,动画居中全屏)")
     parser.add_argument("--max_semantic_rewrites", type=int, default=2, help="语义不符时的最大重写次数(重写后复检)")
 
@@ -1797,7 +1825,8 @@ if __name__ == "__main__":
         if not case_dir or not case_dir.exists():
             raise SystemExit(f"case dir not found: {args.case_dir}")
         cfg = RunConfig(api=request_claude_token, use_feedback=False, use_assets=False,
-                        engine=args.engine, clean_mode=not args.lecture_panel)
+                        engine=args.engine, clean_mode=not args.lecture_panel,
+                        resolution=args.resolution)
         inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
         stray_dir = inst.output_dir
         inst.output_dir = case_dir
@@ -1828,6 +1857,7 @@ if __name__ == "__main__":
             raise SystemExit(f"case dir not found: {args.case_dir}")
         cfg = RunConfig(api=request_claude_token, use_feedback=args.use_feedback, use_assets=False,
                         engine=args.engine, clean_mode=not args.lecture_panel,
+                        resolution=args.resolution,
                         regen_instruction=args.instruction or "")
         inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
         stray_dir = inst.output_dir
@@ -1858,7 +1888,8 @@ if __name__ == "__main__":
         if not case_dir or not case_dir.exists():
             raise SystemExit(f"case dir not found: {args.case_dir}")
         cfg = RunConfig(api=request_claude_token, use_feedback=False, use_assets=False,
-                        engine=args.engine, clean_mode=not args.lecture_panel)
+                        engine=args.engine, clean_mode=not args.lecture_panel,
+                        resolution=args.resolution)
         inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
         stray_dir = inst.output_dir
         inst.output_dir = case_dir
@@ -1911,6 +1942,7 @@ if __name__ == "__main__":
         tts_voice=args.tts_voice,
         script_file=str(args.script_file) if args.script_file else "",
         engine=args.engine,
+        resolution=args.resolution,
         max_semantic_rewrites=args.max_semantic_rewrites,
         clean_mode=not args.lecture_panel,
     )

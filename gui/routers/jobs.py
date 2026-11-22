@@ -51,6 +51,9 @@ def start_pipeline(request: Request, body: dict):
     ]
     if engine != "manim":
         cmd += ["--engine", engine]
+    resolution = body.get("resolution") or "480p"
+    if resolution != "480p":
+        cmd += ["--resolution", resolution]
     voice = _settings_voice(request)
     if voice != "zh-CN-XiaoxiaoNeural":
         cmd += ["--tts_voice", voice]
@@ -85,10 +88,13 @@ def start_code_only(request: Request, body: dict):
     if not case_path.exists():
         raise HTTPException(status_code=404, detail=f"case 不存在: {body['case_dir']}")
     engine = "manim"
+    resolution = "480p"
     outline = case_path / "outline.json"
     if outline.exists():
         try:
-            engine = json.loads(outline.read_text(encoding="utf-8")).get("engine") or "manim"
+            data = json.loads(outline.read_text(encoding="utf-8"))
+            engine = data.get("engine") or "manim"
+            resolution = data.get("resolution") or "480p"
         except json.JSONDecodeError:
             pass
     cmd = [
@@ -96,6 +102,8 @@ def start_code_only(request: Request, body: dict):
         "--code_only", "--case_dir", case,
         "--engine", engine,
     ]
+    if resolution != "480p":
+        cmd += ["--resolution", resolution]
     if body.get("force"):
         cmd += ["--force_code_render"]
     try:
