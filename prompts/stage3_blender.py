@@ -16,7 +16,7 @@ ctx.finish(OUT, frame_end=150)             # 设 480p15/EEVEE/MP4 并渲染,必�
 
 def get_prompt3_code_blender(regenerate_note, section, base_src: str, out_path: str,
                                line_frames: list = None, frame_end: int = 150,
-                               clean_mode: bool = True) -> str:
+                               clean_mode: bool = True, narration_lines=None) -> str:
     clean_rule = """8. 纯净模式:骨架不渲染左侧讲义栏(PANEL_ON=False),ctx.highlight_line 自动无操作但仍须每块照写(时间锚纪律);动画网格已居中全屏,网格坐标只取 col 0-4 / row 0-3(更大值会出画)。
 """ if clean_mode else ""
     if line_frames:
@@ -34,6 +34,15 @@ def get_prompt3_code_blender(regenerate_note, section, base_src: str, out_path: 
    最后调用 ctx.finish(OUT, frame_end=FRAME_END)。"""
     else:
         timing_rule = """4. 时间预算:总长 frame_end=150 帧(10 秒 @15fps),按讲稿行数均分时间窗,块内动画落在自己的窗口里,首块从 frame 10 开始。"""
+    narr_block = ""
+    if narration_lines:
+        narr_rows = "\n".join(f"  第{i + 1}行(讲稿全句,权威): {l}" for i, l in enumerate(narration_lines))
+        narr_block = f"""
+## 讲稿全句(权威——每句的全部技术动作都必须有对应画面,缺失动作=不匹配)
+{narr_rows}
+   画面优先依据讲稿全句设计;Lecture Lines(要点)与 Animation Description 仅作布局参考。
+   块注释须携带全句:`# === Animation for Lecture Line N: <该行讲稿全句> ===`
+"""
     return f"""You are an expert Blender 5.x teaching animator.
 Generate a COMPLETE, runnable Blender Python script for one teaching section.
 {regenerate_note}
@@ -44,7 +53,7 @@ Generate a COMPLETE, runnable Blender Python script for one teaching section.
 ```
 
 ## {PRIMITIVES_DOC}
-
+{narr_block}
 ## 本节内容
 - Section id: {section.id}
 - Title: {section.title}

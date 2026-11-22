@@ -21,7 +21,7 @@ const t = useTeach(LINES.length)
 
 def get_prompt3_code_remotion(regenerate_note, section, scene_id: str,
                                line_frames: list = None, frame_end: int = 150,
-                               clean_mode: bool = True) -> str:
+                               clean_mode: bool = True, narration_lines=None) -> str:
     clean_rule = """6. 纯净模式:Teach 不渲染左侧讲义栏,动画网格已自动居中全屏(t.grid 原点约 (320, 330));一律用 t.grid(col,row) 相对坐标,不要硬编码绝对坐标。
 """ if clean_mode else ""
     if line_frames:
@@ -30,12 +30,21 @@ def get_prompt3_code_remotion(regenerate_note, section, scene_id: str,
     else:
         budget = "const LINE_FRAMES = LINES.length;  // 简单模式(均分)"
         teach_usage = "useTeach(LINE_FRAMES)"
+    narr_block = ""
+    if narration_lines:
+        narr_rows = "\n".join(f"  第{i + 1}行(讲稿全句,权威): {l}" for i, l in enumerate(narration_lines))
+        narr_block = f"""
+## 讲稿全句(权威——每句的全部技术动作都必须有对应画面,缺失动作=不匹配)
+{narr_rows}
+   画面优先依据讲稿全句设计;Lecture Lines(要点)与 Animation Description 仅作布局参考。
+   常量 LINES 必须逐字使用讲稿全句(不是要点);每段动画前注释 `// === Lecture Line N: <全句> ===`
+"""
     return f"""You are an expert Remotion teaching animator (React + TypeScript).
 Generate ONE self-contained entry file for a teaching section.
 {regenerate_note}
 
 ## {API_DOC}
-
+{narr_block}
 ## 本节内容
 - Section id: {section.id}(Composition id 必须是 "{scene_id}")
 - Title: {section.title}

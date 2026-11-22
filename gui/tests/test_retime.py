@@ -204,3 +204,39 @@ def test_optimize_rechecks_timing_after_rewrite(monkeypatch, tmp_path):
     assert calls["gen"] == 1 and calls["fix"] == 1
     assert calls["timing"] == 1        # 改写后复查(旧实现不复查)
     assert calls["record"] == 1        # timeline 刷新
+
+
+def test_codegen_prompt_receives_full_narration(tmp_path, monkeypatch):
+    """D1 集成:generate_section_code 的 LLM prompt 必须含讲稿全句(不止 12 字要点)。"""
+    inst = TeachingVideoAgent.__new__(TeachingVideoAgent)
+    inst.cfg = RunConfig(); inst.output_dir = tmp_path
+    inst.section_timelines = {}; inst.section_videos = {}
+    inst.learning_topic = "t"; inst._timing_retried = set()
+    inst.max_code_token_length = 10000
+    inst.narration_script = {"sections": [{"id": "section_1", "title": "一",
+        "lines": ["当 CPU 需要读取一个数据时,它会首先检查 L1 Cache。"]}]}
+    (tmp_path / "narration_script.json").write_text("{}", encoding="utf-8")
+    sec = type("S", (), {"id": "section_1", "title": "一",
+                         "lecture_lines": ["CPU查L1"], "animations": ["画CPU"]})()
+
+    class Resp:
+        def __init__(self, text):
+            class M: content = text
+            class C: message = M()
+            self.choices = [C()]
+
+    monkeypatch.setattr(TeachingVideoAgent, "_request_api_and_track_tokens",
+                        lambda self, prompt, max_tokens=10000: Resp(
+                            "```python\nLINE_FRAMES = [90]\nFRAME_END = 99\n_w = sum(LINE_FRAMES)\n"
+                            "# === Animation for Lecture Line 1 ===\nclass A: pass\n```"))
+    inst.generate_section_code(sec, attempt=1)
+    # 从 section_timelines 侧验证 prompt 组装走通即可;严格断言用捕获:
+    captured = {}
+    def cap(self, prompt, max_tokens=10000):
+        captured["p"] = prompt
+        return Resp("```python\nLINE_FRAMES = [90]\nFRAME_END = 99\n_w = sum(LINE_FRAMES)\n"
+                    "# === Animation for Lecture Line 1 ===\nclass A: pass\n```")
+    monkeypatch.setattr(TeachingVideoAgent, "_request_api_and_track_tokens", cap)
+    inst.generate_section_code(sec, attempt=1)
+    assert "当 CPU 需要读取一个数据时,它会首先检查 L1 Cache。" in captured["p"]
+    assert "讲稿全句" in captured["p"]

@@ -729,17 +729,20 @@ class TeachingVideoAgent:
                     regenerate_note=regenerate_note, section=section,
                     base_src=blender_base_source(clean), out_path=out_rel,
                     line_frames=line_frames, frame_end=frame_end, clean_mode=clean,
+                    narration_lines=self._section_narration_lines(section) or None,
                 )
             elif engine == "remotion":
                 code_gen_prompt = get_prompt3_code_remotion(
                     regenerate_note=regenerate_note, section=section, scene_id=scene_name,
                     line_frames=line_frames, frame_end=frame_end, clean_mode=clean,
+                    narration_lines=self._section_narration_lines(section) or None,
                 )
             else:
                 code_gen_prompt = get_prompt3_code(
                     regenerate_note=regenerate_note, section=section,
                     base_class=manim_base_source(clean), clean_mode=clean,
                     line_frames=line_frames, frame_end=frame_end,
+                    narration_lines=self._section_narration_lines(section) or None,
                 )
             # manual 命中时 line_frames 不被 TTS 结果覆盖(override 为渲染权威)
             d = dict(self.section_timelines.get(section.id) or {})

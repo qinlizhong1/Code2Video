@@ -2,7 +2,7 @@ import os
 
 
 def get_prompt3_code(regenerate_note, section, base_class, clean_mode=True,
-                     line_frames=None, frame_end=150):
+                     line_frames=None, frame_end=150, narration_lines=None):
     clean_rule = """8. PURE MODE (纯净模式): the title and lecture lines are NOT rendered on screen
    (the base class handles this - do NOT call self.add() on self.title or self.lecture).
    The 6x6 grid (A1-F6) is centered on the full canvas; place animations using the grid as usual.
@@ -28,8 +28,17 @@ def get_prompt3_code(regenerate_note, section, base_class, clean_mode=True,
 """ if line_frames else ""
     else:
         timing_rule = ""
+    narr_block = ""
+    if narration_lines:
+        narr_rows = "\n".join(f"  第{i + 1}行(讲稿全句,权威): {l}" for i, l in enumerate(narration_lines))
+        narr_block = f"""
+1.5 NARRATION LINES(讲稿全句,权威——每句所说的全部技术动作都必须有对应画面,缺失动作=不匹配):
+{narr_rows}
+  画面优先依据讲稿全句设计;Lecture Lines(要点)与 Animation Description 仅作布局参考。
+  块注释须携带全句:`# === Animation for Lecture Line N: <该行讲稿全句> ===`
+"""
     return f"""
-You are an expert Manim animator using Manim Community Edition v0.19.0. 
+You are an expert Manim animator using Manim Community Edition v0.19.0.
 Please generate a high-quality Manim class based on the following teaching script.
 {regenerate_note}
 
@@ -38,7 +47,7 @@ Please generate a high-quality Manim class based on the following teaching scrip
 - Each lecture line must have a matching color with its corresponding animation elements.
 - Apply ONLY color changes to lecture lines - no scaling, translation, or Transform animations.
 {timing_rule}
-
+{narr_block}
 2. Visual Anchor System (MANDATORY):
 - Use 6x6 grid system (A1-F6) for precise positioning.
 - Pay attention to the positioning of elements to avoid occlusions (e.g., labels and formulas).
@@ -67,9 +76,10 @@ lecture |  A1  A2  A3  A4  A5  A6
 - Animation Description: {'; '.join(section.animations)}
 
 5. STRUCTURE FOR CODE:
-Use the following comment format to indicate which block corresponds to which line:
+Use the following comment format to indicate which block corresponds to which line
+(N 后携带该行讲稿全句,便于人工与 Critic 对照):
 ```python
-# === Animation for Lecture Line 1 ===
+# === Animation for Lecture Line 1: <第1行讲稿全句> ===
 
 6. EXAMPLE STRUCTURE:
 ```python
