@@ -23,7 +23,7 @@ def _agent_with_lines(narration_lines):
 
 def test_section_timing_from_tts(monkeypatch):
     import agent as A
-    monkeypatch.setattr(A, "narration_line_seconds", lambda lines: [2.4, 2.4])
+    monkeypatch.setattr(A, "narration_line_seconds", lambda lines, voice=None: [2.4, 2.4])
     inst = _agent_with_lines(["CPU 先查 L1", "命中直接返回"])
     frames, frame_end = inst.section_timing(SECTION)
     assert frames == [41, 41]          # (2.4+0.35)*15 取整
@@ -32,7 +32,7 @@ def test_section_timing_from_tts(monkeypatch):
 
 def test_section_timing_line_mismatch_falls_back(monkeypatch):
     import agent as A
-    monkeypatch.setattr(A, "narration_line_seconds", lambda lines: [2.4])  # 只有一行语音
+    monkeypatch.setattr(A, "narration_line_seconds", lambda lines, voice=None: [2.4])  # 只有一行语音
     inst = _agent_with_lines(["只有一行"])
     frames, frame_end = inst.section_timing(SECTION)   # SECTION 有 2 行讲义行
     assert frames is None and frame_end == 150

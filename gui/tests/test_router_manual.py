@@ -198,7 +198,7 @@ def test_narrations_index_and_read(client, tmp_path):
 
 def test_put_narration_saves_and_syncs_storyboard(client, tmp_path, monkeypatch):
     import json
-    monkeypatch.setattr("agent.narration_line_seconds", lambda lines: [6.0] * len(lines))  # 与模板预算一致,零警告
+    monkeypatch.setattr("agent.narration_line_seconds", lambda lines, voice=None: [6.0] * len(lines))  # 与模板预算一致,零警告
     _mk(client)
     client.post("/api/manual/cases/HAND/demo/sections")
     sb = tmp_path / "HAND/demo/storyboard.json"
@@ -239,7 +239,7 @@ def test_put_narration_warns_line_duration_drift(client, tmp_path, monkeypatch):
     """A3:行数不变但时长变 → 逐行 TTS 实测 vs LINE_FRAMES/15 偏差警告(改稿后直接配音会行级错位)。"""
     _mk(client)
     client.post("/api/manual/cases/HAND/demo/sections")            # 模板 LINE_FRAMES=[90]→2.0s
-    monkeypatch.setattr("agent.narration_line_seconds", lambda lines: [10.0])   # 模板预算 90 帧=6s,偏 40%
+    monkeypatch.setattr("agent.narration_line_seconds", lambda lines, voice=None: [10.0])   # 模板预算 90 帧=6s,偏 40%
     r = client.put("/api/manual/cases/HAND/demo/narration", json={
         "topic": "T", "sections": [{"id": "section_1", "title": "一", "lines": ["变长很多的一行"]}]})
     assert r.status_code == 200
