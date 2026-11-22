@@ -52,7 +52,7 @@ const ScriptEditor = {
           {{ paint && paint.loading ? '体检中…' : '🎨 可画性体检' }}
         </button>
         <button @click="overview = !overview">{{ overview ? '大纲模式' : '纵览模式' }}</button>
-        <a href="#/jobs"><button class="primary">用此讲稿生成视频 →</button></a>
+        <a :href="current ? '#/jobs?script=' + encodeURIComponent(current.name) : '#/jobs'"><button class="primary">用此讲稿生成视频 →</button></a>
       </div>
     </div>
 

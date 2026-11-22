@@ -92,6 +92,13 @@ const JobsPage = {
     async function loadScripts() {
       scripts.value = await (await fetch("/api/scripts")).json();
       if (!form.script_name && scripts.value.length) form.script_name = scripts.value[0].name;
+      // 讲稿工作台「用此讲稿生成视频」带名跳转:预选该讲稿(引擎/前缀在下方表单选)
+      const q = new URLSearchParams((location.hash.split("?")[1] || ""));
+      const want = q.get("script");
+      if (want) {
+        const hit = scripts.value.find(s => s.name === want || s.name === want + ".json");
+        if (hit) form.script_name = hit.name;
+      }
     }
     async function loadJobs() {
       jobs.value = await (await fetch("/api/jobs")).json();
