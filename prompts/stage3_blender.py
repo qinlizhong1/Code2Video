@@ -54,6 +54,17 @@ Generate a COMPLETE, runnable Blender Python script for one teaching section.
 
 ## {PRIMITIVES_DOC}
 {narr_block}
+## 排版纪律(每次生成都必须遵守)
+1. 预布局表:写任何动画代码之前,先在脚本注释里给出全节元素规划表,每行
+   `# | 元素 | grid(col,row) | 出现行 | 退出行 |`;先全局规划再写码,任意两个元素占用区不重叠。
+2. 标签归属:ctx.label 不得压在方框/球/箭头上——放所属对象旁 ≤1 格;要放图形内部必须完整
+   居中并四周留边(半个字压线也算错误)。
+3. 元素生命周期:某行引入的元素后续行不再复用时,在该行窗口末尾用
+   ctx.animate_scale(obj, f0, f1, s0=1.0, s1=0.01) 缩小退场,防止逐行堆积。
+4. 箭头锚点:ctx.arrow 两端锚在所连形状边缘(形状 grid 坐标沿连线方向偏移半宽/半半径),
+   不指向中心、不穿入形状内部;动作标签放箭头中点旁。
+5. 密度上限:任意时刻场上原语(箭头/方块/球/标签,坐标轴除外)不超过 6 个,超员先缩小退场旧元素。
+
 ## 本节内容
 - Section id: {section.id}
 - Title: {section.title}

@@ -45,6 +45,17 @@ Generate ONE self-contained entry file for a teaching section.
 
 ## {API_DOC}
 {narr_block}
+## 排版纪律(每次生成都必须遵守)
+1. 预布局表:写动画代码之前,先在组件顶部注释里给出全节元素规划表,每行
+   `// | 元素 | t.grid(col,row) | 出现行 | 退出行 |`;先全局规划再写码,任意两个元素占用区不重叠。
+2. 标签归属:<Label> 不得压在 <Square>/<Circle>/<Arrow> 上——放所属对象旁 ≤1 格;要放图形内部
+   必须完整居中并四周留 ≥8px 边(半个字压线也算错误)。
+3. 元素生命周期:元素在所属讲稿行窗口结束前用 t.lerp 把 opacity 收到 0
+   (如 opacity={{t.lerp(t.frame, [f1 - 3, f1], [1, 0])}}),防止逐行堆积。
+4. 箭头锚点:<Arrow> 两端锚在所连形状边缘(形状中心坐标沿连线方向 ± size/2 或 ± r),
+   不指向中心、不穿入形状内部;动作 <Label> 放箭头两端点中值旁。
+5. 密度上限:任意帧 opacity>0 的动画元素(<Axes2d> 除外)不超过 6 个,超员先把旧元素 opacity 收 0。
+
 ## 本节内容
 - Section id: {section.id}(Composition id 必须是 "{scene_id}")
 - Title: {section.title}

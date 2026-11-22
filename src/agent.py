@@ -708,15 +708,19 @@ class TeachingVideoAgent:
                 try:
                     modifier = GridCodeModifier(current_code)
                     modified_code = modifier.parse_feedback_and_modify(feedback_improvements)
-                    with open(code_file, "w", encoding="utf-8") as f:
-                        f.write(modified_code)
+                    # F1:解析不出任何 place_at_grid 方案(或行号越界被跳过)时返回原串且无异常,
+                    # 直接 return 等于排版反馈静默空转——必须识别并降级 LLM 重写
+                    if modified_code.strip() != current_code.strip():
+                        with open(code_file, "w", encoding="utf-8") as f:
+                            f.write(modified_code)
 
-                    self.section_codes[section.id] = modified_code
-                    return modified_code
+                        self.section_codes[section.id] = modified_code
+                        return modified_code
+                    print(f"⚠️ {section.id} GridCodeModifier 空转(无可应用的 place_at_grid 方案),反馈改走 LLM 重写")
                 except Exception as e:
-                    print(f"⚠️ GridCodeModifier failed, falling back to original code: {e}")
+                    print(f"⚠️ GridCodeModifier failed, falling back to LLM rewrite: {e}")
             code_gen_prompt = get_feedback_improve_code(
-                feedback=get_feedback_list_prefix(feedback_improvements), code=current_code
+                feedback=get_feedback_list_prefix(feedback_improvements), code=current_code, engine=engine
             )
             line_frames = None   # 反馈改写路径不做帧预算注入/守卫(重写沿用原常量)
 

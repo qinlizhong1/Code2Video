@@ -79,20 +79,63 @@ MLLM FEEDBACK IMPROVEMENTS: Based on video analysis, please address these issues
 """
 
 
-def get_feedback_improve_code(feedback, code):
-    return f"""
-You are a Manim v0.19.0 educational animation expert.
+_ENGINE_PERSONA = {
+    "manim": "You are a Manim v0.19.0 educational animation expert.",
+    "blender": "You are an expert Blender 5.x teaching animator (Python).",
+    "remotion": "You are an expert Remotion teaching animator (React + TypeScript).",
+}
 
-MUST KEEP (MANDATORY, 违反则改写作废):
-- Based on the following feedback, improve the current Manim code.
-- Use light colors in the animations or labels!
-- Do not apply any animation to the lecture lines except for color changes; their size and position must remain unchanged.
-- **常量契约**: 保留代码顶部的 `LINE_FRAMES = [...]`、`FRAME_END` 常量原样不变,且所有
+_LAYOUT_DISCIPLINE = """- **排版纪律(必须遵守)**:
+  1. 文字标签不得压在任何图形(方框/圆/箭头)的边框或填充区上——放所属对象旁 ≤1 格,或完整居中于所属图形内并四周留边;
+  2. 箭头两端锚在所连形状的边缘,不指向中心、不穿入形状内部;箭头上的动作文字放箭头中点旁;
+  3. 后续行不再复用的元素必须在自己行的窗口内退场{exit_hint},防止逐行堆积;
+  4. 任意时刻可见动画元素(坐标轴除外)不超过 6 个,超员先让旧元素退场。"""
+
+_EXIT_HINT = {
+    "manim": "(manim 用 FadeOut)",
+    "blender": "(blender 用 ctx.animate_scale 缩到 0.01)",
+    "remotion": "(remotion 用 t.lerp 把 opacity 收到 0)",
+}
+
+
+def get_feedback_improve_code(feedback, code, engine="manim"):
+    persona = _ENGINE_PERSONA.get(engine, _ENGINE_PERSONA["manim"])
+    discipline = _LAYOUT_DISCIPLINE.format(exit_hint=_EXIT_HINT.get(engine, ""))
+    if engine == "remotion":
+        engine_contract = """- **引擎契约(remotion)**: 输出仍是完整 .tsx;保留 `import ... from "./skeleton"`(禁止内联骨架源码、
+  禁止引入其它 Remotion 底层 API);保留 Composition 的 id/width/height/fps/durationInFrames 与
+  registerRoot 不变;保留 `LINE_FRAMES` 常量,动画值仍由 `t.lerp/t.win/t.grid` 推导;
+  保留 `// === Animation for Lecture Line N ===` 分块注释(块数与讲稿行数一致)。"""
+        time_line = "每行的动画必须留在自己的时间窗内(由 LINE_FRAMES/t.win 推导),总时长与 Composition durationInFrames 保持一致。"
+        fence = "tsx"
+        lang_line = "- Output only the updated full TypeScript code. No explanation."
+    elif engine == "blender":
+        engine_contract = """- **引擎契约(blender)**: 只调用骨架原语(setup_teaching_scene/ctx.*),不得 import bpy 之外的
+  Blender API、不得修改渲染设置;保留骨架源码与 `LINE_FRAMES`/`FRAME_END` 常量原样,时间仍由
+  常量表达式推导;保留 `# === Animation for Lecture Line N ===` 分块(块数与讲稿行数一致)与
+  每块首句 ctx.highlight_line。"""
+        time_line = "每行的动画必须留在自己的时间窗内(由 LINE_FRAMES 推导),总时长精确等于 FRAME_END。"
+        fence = "python"
+        lang_line = "- Output only the updated full Python code. No explanation."
+    else:
+        engine_contract = """- **常量契约**: 保留代码顶部的 `LINE_FRAMES = [...]`、`FRAME_END` 常量原样不变,且所有
   时间/等待仍由这些常量表达式推导(如 `sum(LINE_FRAMES[:i]) / FPS`),不得改为字面量。
 - **标记块结构**: 保留每个 `# === Animation for Lecture Line N ===` 注释分块,每行讲稿恰好一个块,
-  块数与讲稿行数一致;反馈指向第 N 行时,只重写对应块。
-- **时间窗**: 每行的动画必须留在自己的时间窗内(由 LINE_FRAMES 推导),总时长精确等于 FRAME_END。
-- Output only the updated full Python code. No explanation.
+  块数与讲稿行数一致;反馈指向第 N 行时,只重写对应块。"""
+        time_line = "每行的动画必须留在自己的时间窗内(由 LINE_FRAMES 推导),总时长精确等于 FRAME_END。"
+        fence = "python"
+        lang_line = "- Output only the updated full Python code. No explanation."
+    return f"""
+{persona}
+
+MUST KEEP (MANDATORY, 违反则改写作废):
+- Based on the following feedback, improve the current code.
+- Use light colors in the animations or labels!
+- Do not apply any animation to the lecture lines except for color changes; their size and position must remain unchanged.
+{engine_contract}
+- **时间窗**: {time_line}
+{discipline}
+{lang_line}
 
 Feedback:
 {feedback}
@@ -100,7 +143,7 @@ Feedback:
 ---
 
 Current Code:
-```python
+```{fence}
 {code}
 ```
 """

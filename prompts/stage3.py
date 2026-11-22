@@ -70,6 +70,18 @@ lecture |  A1  A2  A3  A4  A5  A6
   moves/zooms the camera onto a target (mobject or grid position like 'C3');
   self.camera_reset(run_time=1.0) returns to the full view. Use sparingly, at most once per lecture line.
 
+3.5 LAYOUT DISCIPLINE (排版纪律,每次生成都必须遵守):
+- 预布局表: 写任何动画代码之前,先在 construct() 顶部用注释给出全节元素规划表,每行格式
+  `# | 元素 | 网格位 | 出现行 | 退出行 |`;先全局规划再写码——任意两个元素的占用区不得重叠。
+- 标签归属: 文字标签不得压在任何图形(方框/圆/箭头)的边框或填充区上;放所属对象旁 ≤1 格,
+  或完整居中于所属图形内部并四周留边(半个字压线也算错误)。依附定位例外:标签/箭头可用所属
+  对象的相对坐标(如 box.get_edge_center(RIGHT) + RIGHT*0.3、arrow.get_center() + UP*0.3)。
+- 元素生命周期: 每行讲稿窗口结束后,该行引入且后续不再复用的元素必须 FadeOut(坐标轴/贯穿
+  全节的结构除外),防止元素逐行堆积。
+- 箭头锚点: 箭头两端锚在所连形状的边缘(如 shape.get_edge_center(RIGHT),或形状坐标 ± 半宽/半高),
+  不得悬空、不得穿过形状内部;箭头上的动作文字放箭头中点旁。
+- 密度上限: 任意时刻可见动画元素(坐标轴除外)不超过 6 个,超员先 FadeOut 旧元素再放新元素。
+
 4. TEACHING CONTENT:
 - Title: {section.title}
 - Lecture Lines: {section.lecture_lines}
