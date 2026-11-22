@@ -148,12 +148,24 @@ const JobsPage = {
       es.onerror = () => { es.close(); es = null; setTimeout(() => { if (activeId) subscribe(activeId); }, 3000); };
       pollStatus();
     }
+    let pollFails = 0;
     async function pollStatus() {
       if (!activeId) return;
-      const j = await (await fetch("/api/jobs/" + activeId)).json();
+      let j = null;
+      try {
+        j = await (await fetch("/api/jobs/" + activeId)).json();
+        pollFails = 0;
+      } catch (e) {
+        // 服务重启瞬间连接拒绝会杀掉整条轮询链——容错重试,连续失败才放弃
+        if (++pollFails < 4) { setTimeout(pollStatus, 2500); return; }
+        console.warn("任务状态查询连续失败,停止轮询:", e);
+      }
       if (j) active.value = j;
       if (j && j.status === "running") setTimeout(pollStatus, 2500);
-      else if (es) { es.close(); es = null; }
+      else if (!j || j.status !== "running") {
+        if (es) { es.close(); es = null; }
+        if (!j) activeId = null;   // 查询彻底失败:解除活动任务锁定
+      }
     }
 
     async function startPipeline() {

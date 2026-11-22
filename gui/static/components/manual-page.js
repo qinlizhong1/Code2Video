@@ -367,9 +367,17 @@ const ManualPage = {
 
     function poll(id, msg, done) {
       job.value = { msg };
+      let fails = 0;
       const tick = async () => {
-        const j = await (await fetch("/api/jobs/" + id)).json();
-        if (j.status === "running") { setTimeout(tick, 2500); return; }
+        try {
+          const j = await (await fetch("/api/jobs/" + id)).json();
+          fails = 0;
+          if (j.status === "running") { setTimeout(tick, 2500); return; }
+        } catch (e) {
+          // 服务重启瞬间连接拒绝会杀掉整条轮询链,圈圈永远不消失——容错重试
+          if (++fails < 4) { setTimeout(tick, 2500); return; }
+          console.warn("任务状态查询连续失败,解除 UI 锁定:", e);
+        }
         job.value = null;
         await done();
         showProds.value = true;  // 任务完成后自动展开产物
