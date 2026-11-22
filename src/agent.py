@@ -202,6 +202,39 @@ def merge_silent(output_dir, ordered_videos: list, topic: str) -> Path:
     return out
 
 
+_SENT_SPLIT = re.compile(r"(?<=[。！？!?;；])")
+
+
+def auto_split_script(script: dict, max_line_chars: int = 80, lines_per_section: int = 6) -> dict:
+    """整文式讲稿(一节一行的长文)自动切句重分节——管线的动画单位是"行",
+    一行 738 字只会得到一张挂到底的静态图。已切好的讲稿原样返回(幂等)。"""
+    sections = script.get("sections", [])
+    long_lines = [ln for s in sections for ln in s.get("lines", []) if len(ln) > max_line_chars]
+    if not long_lines:
+        return script
+
+    ordered = []
+    for s in sections:
+        for ln in s.get("lines", []):
+            if len(ln) > max_line_chars:
+                ordered.extend(p.strip() for p in _SENT_SPLIT.split(ln) if p.strip())
+            else:
+                ordered.append(ln)
+    if not ordered:
+        return script
+
+    new_sections = [
+        {"id": f"section_{i // lines_per_section + 1}", "title": f"第 {i // lines_per_section + 1} 节",
+         "lines": ordered[i:i + lines_per_section]}
+        for i in range(0, len(ordered), lines_per_section)
+    ]
+    out = dict(script)
+    out["sections"] = new_sections
+    print(f"✂️ 讲稿自动切分:{len(sections)} 节(最长行 {max(len(l) for l in long_lines)} 字)"
+          f" → {len(new_sections)} 节 {len(ordered)} 行(每节 ≤{lines_per_section} 行)")
+    return out
+
+
 def audit_section_code(engine: str, code: str, lecture_lines: list) -> list:
     """渲染前确定性审计:标记块完整性(仅 manim/blender)+ LINE_FRAMES 被使用(全引擎)。"""
     violations = []
@@ -450,8 +483,11 @@ class TeachingVideoAgent:
         if self.cfg.script_file:
             with open(self.cfg.script_file, "r", encoding="utf-8") as f:
                 script = json.load(f)
+            script = auto_split_script(script)
             self.narration_script = script
-            shutil.copyfile(self.cfg.script_file, self.output_dir / "narration_script.json")
+            # 写切分后的版本(整文式讲稿切句后行结构即配音/字幕的逐行权威)
+            (self.output_dir / "narration_script.json").write_text(
+                json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
             outline_data = {
                 "topic": script.get("topic", self.learning_topic),
                 "target_audience": script.get("target_audience", ""),
