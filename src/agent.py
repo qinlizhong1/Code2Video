@@ -255,7 +255,7 @@ def check_section_timing(video_path, line_frames: list, fps: int = 15) -> dict:
         acc += f
 
     frozen = []
-    for i in semantic_sample_indices(len(line_frames)):
+    for i in range(len(line_frames)):   # 全行覆盖(采样会漏检"该行没动画")
         s = starts[i] * 1.0
         if i == 0:
             a, b = grab(s), grab(s + line_frames[i] * 0.25)

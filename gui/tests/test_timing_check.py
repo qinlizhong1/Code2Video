@@ -42,3 +42,22 @@ def test_duration_match_passes(moving_video):
 def test_static_video_reports_frozen(static_video):
     r = check_section_timing(static_video, [45, 45], fps=15)   # 时长匹配但画面全静
     assert sorted(r["frozen"]) == [0, 1]
+
+
+def test_frozen_check_covers_all_lines(monkeypatch):
+    """A2:冻结检测须全行覆盖(旧实现采样 ≤5 行,长节漏检「该行没动画」)。"""
+    import numpy as np
+    import agent as a
+
+    class FakeCap:
+        def __init__(self, p): self.total = 100
+        def get(self, prop): return self.total if prop == cv2.CAP_PROP_FRAME_COUNT else 15
+        def set(self, prop, f): pass
+        def read(self): return True, np.zeros((480, 854, 3), np.uint8)   # 全程同一帧
+        def release(self): pass
+
+    import cv2
+    monkeypatch.setattr(cv2, "VideoCapture", lambda p: FakeCap(p))
+    monkeypatch.setattr(a, "ffprobe_duration", lambda p: 8.0)
+    r = a.check_section_timing("/tmp/v.mp4", [15] * 8)     # 8 行,旧采样只查 5 行
+    assert r["frozen"] == list(range(8))                    # 全行冻结须全检出
