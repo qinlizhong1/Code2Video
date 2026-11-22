@@ -15,6 +15,14 @@ if lsof -i ":$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   exit 1
 fi
 
+# 清理卡在 shutdown 的僵尸 uvicorn:不再监听但拖着浏览器连接,
+# 会占满 Chrome 对 localhost 的 6 条并发连接槽,新页面白页转圈打不开
+for pid in $(pgrep -f "uvicorn server:app" 2>/dev/null); do
+  if ! lsof -p "$pid" 2>/dev/null | grep -q "LISTEN"; then
+    kill -9 "$pid" 2>/dev/null && echo "已清理僵尸服务进程: $pid"
+  fi
+done
+
 "$VENV_PY" -m uvicorn server:app --host 127.0.0.1 --port "$PORT" --app-dir gui &
 UVICORN_PID=$!
 trap 'kill $UVICORN_PID 2>/dev/null' EXIT
