@@ -89,7 +89,6 @@ const JobsPage = {
     const logBox = ref(null);
     const steps = ["讲稿", "分镜", "逐节渲染", "合并视频", "配音字幕", "成片"];
     const stepIdx = ref(0);
-    let es = null;
     let activeId = null;
 
     const CHUNK_TOTAL = 4; // 每 chunk 4 节
@@ -133,19 +132,28 @@ const JobsPage = {
       if (c) { c.state = state; c.hint = hint; }
     }
 
+    // 日志改 2s 轮询(弃 EventSource):应用层零长连接,浏览器 6 连接槽不再被
+    // 多标签页的 SSE 永久占用——刷新排队转圈的根源。handleEvent 幂等,整段重放安全。
+    let logTimer = null;
+    function stopLogPoll() { if (logTimer) { clearTimeout(logTimer); logTimer = null; } }
     function subscribe(id) {
       activeId = id;
       logs.value = [];
-      if (es) es.close();
-      es = new EventSource("/api/jobs/" + id + "/events");
-      es.onmessage = (m) => {
-        const data = JSON.parse(m.data);
-        if (data.log !== undefined) logs.value.push(data.log);
-        if (data.event) handleEvent(data.event);
-        if (follow.value) Vue.nextTick(() => { if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight; });
-        if (logs.value.length > 800) logs.value.splice(0, logs.value.length - 800);
+      stopLogPoll();
+      const tick = async () => {
+        if (!activeId || activeId !== id) return;
+        try {
+          const r = await fetch(`/api/jobs/${id}/log?n=400`);
+          if (r.ok) {
+            const msgs = await r.json();
+            logs.value = msgs.filter(m => m.log !== undefined).map(m => m.log).slice(-800);
+            for (const m of msgs) if (m.event) handleEvent(m.event);
+            if (follow.value) Vue.nextTick(() => { if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight; });
+          }
+        } catch (e) { /* 瞬断忽略,下轮再试 */ }
+        if (activeId === id) logTimer = setTimeout(tick, 2000);
       };
-      es.onerror = () => { es.close(); es = null; setTimeout(() => { if (activeId) subscribe(activeId); }, 3000); };
+      tick();
       pollStatus();
     }
     let pollFails = 0;
@@ -163,8 +171,8 @@ const JobsPage = {
       if (j) active.value = j;
       if (j && j.status === "running") setTimeout(pollStatus, 2500);
       else {
-        if (es) { es.close(); es = null; }
-        activeId = null;   // 任务结束/查询失败都解锁:activeId 残留会让 EventSource 每 3s 重连到永远,多标签页占满连接槽
+        stopLogPoll();
+        activeId = null;   // 任务结束/查询失败都解锁并停轮询
       }
     }
 

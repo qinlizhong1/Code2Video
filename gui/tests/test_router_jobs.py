@@ -18,6 +18,8 @@ class FakeManager:
         return "job-42"
 
     def get(self, job_id):
+        if job_id != "job-42":
+            return None
         return {"id": job_id, "status": "running"}
 
     def list(self):
@@ -225,3 +227,13 @@ def test_jobs_pass_settings_voice(client, tmp_path, monkeypatch):
     cmd2 = client.app.state.fake.calls[1]["cmd"]
     j = cmd2.index("--voice")
     assert cmd2[j + 1] == "zh-CN-YunyangNeural"
+
+
+def test_job_log_polling_endpoint(client):
+    """轮询日志端点:SSE 的替代,应用层零长连接(根治多标签页占满连接槽)。"""
+    r = client.get("/api/jobs/job-42/log")
+    assert r.status_code == 200
+    data = r.json()
+    assert any(m.get("log") == "echo hi" for m in data)
+    r404 = client.get("/api/jobs/nope/log")
+    assert r404.status_code == 404

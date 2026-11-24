@@ -172,6 +172,23 @@ def cancel_job(job_id: str, request: Request):
     return {"cancelled": ok}
 
 
+@router.get("/{job_id}/log")
+def job_log(job_id: str, request: Request, n: int = 400):
+    """轮询版日志尾巴:替代 SSE 长连接——应用层零长连接后,浏览器对 localhost
+    的 6 连接槽不再被多标签页占满,刷新永远拿得到槽(根治"标签栏转圈")。"""
+    from progress import parse_line
+    mgr = _jobs(request)
+    if not mgr.get(job_id):
+        raise HTTPException(status_code=404, detail="job not found")
+    out = []
+    for line in mgr.log_tail(job_id, n):
+        out.append({"log": line})
+        ev = parse_line(line)
+        if ev:
+            out.append({"event": ev})
+    return out
+
+
 @router.get("/{job_id}/events")
 def job_events(job_id: str, request: Request):
     mgr = _jobs(request)
