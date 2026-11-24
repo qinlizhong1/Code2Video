@@ -144,11 +144,12 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
 
 
 def request_vlm_images(prompt: str, image_paths: list, log_id=None, max_tokens: int = 800, max_retries: int = 3):
-    """Multi-image VLM request (glm-4v-flash caps at 5 images per call)."""
-    base_url = cfg("gemini", "base_url")
-    api_key = cfg("gemini", "api_key")
+    """Multi-image VLM request. 2026-11-25 起 Critic 走 DeepSeek V4.1-Flash(视觉):
+    输出上限 393k;思考型先烧推理 token,预算耗尽 content 为空,故下限 4000。"""
+    base_url = cfg("claude", "base_url")
+    api_key = cfg("claude", "api_key")
     client = OpenAI(base_url=base_url, api_key=api_key)
-    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap
+    max_tokens = max(max_tokens, 4000)
 
     content = [{"type": "text", "text": prompt}]
     for p in image_paths[:5]:
@@ -160,7 +161,7 @@ def request_vlm_images(prompt: str, image_paths: list, log_id=None, max_tokens: 
     while retry_count < max_retries:
         try:
             return client.chat.completions.create(
-                model=cfg("gemini", "model"),
+                model="deepseek-flash",
                 messages=[{"role": "user", "content": content}],
                 max_tokens=max_tokens,
             )
@@ -254,13 +255,14 @@ def request_gemini_video_img(
     Returns:
         dict: The Gemini model response
     """
-    base_url = cfg("gemini", "base_url")
-    api_version = cfg("gemini", "api_version")
-    api_key = cfg("gemini", "api_key")
-    model_name = cfg("gemini", "model")
+    # 2026-11-25 起 Critic 走 DeepSeek V4.1-Flash(视觉);思考型模型需给足输出预算
+    base_url = cfg("claude", "base_url")
+    api_version = None
+    api_key = cfg("claude", "api_key")
+    model_name = "deepseek-flash"
 
     client = OpenAI(base_url=base_url, api_key=api_key)
-    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap; raise to 8192 after switching to glm-4.5v
+    max_tokens = max(max_tokens, 8000)
 
     if log_id is None:
         log_id = generate_log_id()
@@ -327,13 +329,14 @@ def request_gemini_video_img_token(
     Returns:
         dict: The Gemini model response
     """
-    base_url = cfg("gemini", "base_url")
-    api_version = cfg("gemini", "api_version")
-    api_key = cfg("gemini", "api_key")
-    model_name = cfg("gemini", "model")
+    # 2026-11-25 起 Critic 走 DeepSeek V4.1-Flash(视觉);思考型模型需给足输出预算
+    base_url = cfg("claude", "base_url")
+    api_version = None
+    api_key = cfg("claude", "api_key")
+    model_name = "deepseek-flash"
 
     client = OpenAI(base_url=base_url, api_key=api_key)
-    max_tokens = min(max_tokens, 1024)  # glm-4v-flash output cap; raise to 8192 after switching to glm-4.5v
+    max_tokens = max(max_tokens, 8000)
 
     if log_id is None:
         log_id = generate_log_id()
