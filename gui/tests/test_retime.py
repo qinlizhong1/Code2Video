@@ -237,6 +237,7 @@ def test_codegen_prompt_receives_full_narration(tmp_path, monkeypatch):
         return Resp("```python\nLINE_FRAMES = [90]\nFRAME_END = 99\n_w = sum(LINE_FRAMES)\n"
                     "# === Animation for Lecture Line 1 ===\nclass A: pass\n```")
     monkeypatch.setattr(TeachingVideoAgent, "_request_api_and_track_tokens", cap)
-    inst.generate_section_code(sec, attempt=1)
+    # attempt=2 绕过"复用已落盘代码"的早退(契约自动改写后首次调用已落盘)
+    inst.generate_section_code(sec, attempt=2)
     assert "当 CPU 需要读取一个数据时,它会首先检查 L1 Cache。" in captured["p"]
     assert "讲稿全句" in captured["p"]
