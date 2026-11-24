@@ -162,9 +162,9 @@ const JobsPage = {
       }
       if (j) active.value = j;
       if (j && j.status === "running") setTimeout(pollStatus, 2500);
-      else if (!j || j.status !== "running") {
+      else {
         if (es) { es.close(); es = null; }
-        if (!j) activeId = null;   // 查询彻底失败:解除活动任务锁定
+        activeId = null;   // 任务结束/查询失败都解锁:activeId 残留会让 EventSource 每 3s 重连到永远,多标签页占满连接槽
       }
     }
 
