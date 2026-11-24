@@ -48,7 +48,7 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=3):
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     client = OpenAI(base_url=base_url, api_key=api_key)
-    max_tokens = min(max_tokens, 8192)  # DeepSeek output cap
+    pass  # deepseek-v4-pro output cap is 393k, no clamping (old deepseek-chat's 8192 would truncate long code)
 
     if log_id is None:
         log_id = generate_log_id()
@@ -59,7 +59,7 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=3):
     while retry_count < max_retries:
         try:
             response = client.chat.completions.create(
-                model="deepseek-chat",
+                model="deepseek-v4-pro",
                 messages=[
                     {
                         "role": "user",
@@ -94,7 +94,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     client = OpenAI(base_url=base_url, api_key=api_key)
-    max_tokens = min(max_tokens, 8192)  # DeepSeek output cap
+    pass  # deepseek-v4-pro output cap is 393k, no clamping (old deepseek-chat's 8192 would truncate long code)
 
     if log_id is None:
         log_id = generate_log_id()
@@ -106,7 +106,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
     while retry_count < max_retries:
         try:
             completion = client.chat.completions.create(
-                model="deepseek-chat",
+                model="deepseek-v4-pro",
                 messages=[
                     {
                         "role": "user",
