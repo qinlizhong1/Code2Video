@@ -413,7 +413,7 @@ class RunConfig:
     feedback_rounds: int = 2
     iconfinder_api_key: str = ""
     script_file: str = ""
-    max_code_token_length: int = 32000   # v4-pro 思考与正文共用配额:10k 会被纯思考烧光(正文零输出)
+    max_code_token_length: int = 168000  # v4-pro 思考与正文共用配额;实测单节~29k,大余量防截断(API 上限 393k)
     max_fix_bug_tries: int = 10
     max_regenerate_tries: int = 10
     max_feedback_gen_code_tries: int = 3
@@ -1785,7 +1785,7 @@ def build_and_parse_args():
     parser.add_argument("--use_assets", action="store_true", default=False)
     parser.add_argument("--no_assets", action="store_false", dest="use_assets")
 
-    parser.add_argument("--max_code_token_length", type=int, help="max # token for generating code", default=32000)
+    parser.add_argument("--max_code_token_length", type=int, help="max # token for generating code", default=168000)
     parser.add_argument("--max_fix_bug_tries", type=int, help="max # tries for SR to fix bug", default=10)
     parser.add_argument("--max_regenerate_tries", type=int, help="max # tries to regenerate", default=10)
     parser.add_argument("--max_feedback_gen_code_tries", type=int, help="max # tries for Critic", default=3)
