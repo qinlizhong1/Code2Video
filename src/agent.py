@@ -150,6 +150,18 @@ def rewrite_line_frames_constant(code: str, new_frames: list) -> str:
     return code
 
 
+
+def enforce_line_frames_contract(code: str, line_frames: list):
+    """契约守卫三分支,返回 (code, action):
+    None=逐字通过;'rewritten'=常量在但值不符/带行内注释,已整段改写为预算值
+    (思考模型爱优化数字,零 LLM 成本兜底);'missing'=常量真缺,交上层作废重试。"""
+    if code_has_line_frames_constant(code, line_frames):
+        return code, None
+    if re.search(r"LINE_FRAMES\s*=\s*\[", code):
+        return rewrite_line_frames_constant(code, line_frames), "rewritten"
+    return code, "missing"
+
+
 def parse_line_frames_constant(code: str) -> list | None:
     """code_only 用:只读解析 LINE_FRAMES 字面量(非法/缺失返回 None)。"""
     m = re.search(r"LINE_FRAMES\s*=\s*\[([^\]]*)\]", code)
@@ -834,11 +846,15 @@ class TeachingVideoAgent:
         elif "```" in code:
             code = code.split("```")[1].split("```")[0].strip()
 
-        # 常量契约守卫:manim/blender 有帧预算时代码必须含 LINE_FRAMES 常量(供 retime)
-        if line_frames and engine in ("manim", "blender") \
-                and not code_has_line_frames_constant(code, line_frames):
-            print(f"⚠️ {section.id} 生成代码缺少 LINE_FRAMES 常量契约,本次作废等待重试")
-            return ""
+        # 常量契约守卫:manim/blender 有帧预算时代码必须含 LINE_FRAMES 常量(供 retime)。
+        # 值不符(思考模型改数字/加注释)自动改写为预算值,只有真缺失才作废重试
+        if line_frames and engine in ("manim", "blender"):
+            code, contract_action = enforce_line_frames_contract(code, line_frames)
+            if contract_action == "rewritten":
+                print(f"🔧 {section.id} LINE_FRAMES 与预算不符,已自动改写为预算值(零 LLM)")
+            elif contract_action == "missing":
+                print(f"⚠️ {section.id} 生成代码缺少 LINE_FRAMES 常量契约,本次作废等待重试")
+                return ""
 
         audit = audit_section_code(engine, code, section.lecture_lines)
         if audit:
