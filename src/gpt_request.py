@@ -57,16 +57,17 @@ def extract_video_frames_data_urls(video_path: str, n_frames: int = 4):
 
 
 
-def _stream_chat(client, model, messages, max_tokens, extra_headers=None):
+def _stream_chat(client, model, messages, max_tokens, extra_headers=None, reasoning_effort=None):
     """流式请求并聚合为 (content, usage)。长思考(v4-pro 50-180s)期间非流式连接
-    零流量,会被代理/NAT 当死链掐断(RemoteProtocolError: incomplete chunked read);
-    流式让 chunk 持续到达,连接保活。"""
-    content, usage = "", None
-    stream = client.chat.completions.create(
-        model=model, messages=messages, max_tokens=max_tokens,
-        stream=True, stream_options={"include_usage": True},
-        extra_headers=extra_headers,
-    )
+    零流量,会被代理/NAT 当死链掐断;流式让 chunk 持续到达,连接保活。
+    思考型模型思考与正文共用 max_tokens——配额被思考烧光时正文为空,落警告日志。"""
+    content, usage, finish_reason = "", None, None
+    kw = dict(model=model, messages=messages, max_tokens=max_tokens,
+              stream=True, stream_options={"include_usage": True},
+              extra_headers=extra_headers)
+    if reasoning_effort:
+        kw["reasoning_effort"] = reasoning_effort
+    stream = client.chat.completions.create(**kw)
     for chunk in stream:
         u = getattr(chunk, "usage", None)
         if u:
@@ -74,9 +75,14 @@ def _stream_chat(client, model, messages, max_tokens, extra_headers=None):
                      "completion_tokens": u.completion_tokens,
                      "total_tokens": u.total_tokens}
         if chunk.choices:
+            if chunk.choices[0].finish_reason:
+                finish_reason = chunk.choices[0].finish_reason
             delta = chunk.choices[0].delta
             if delta and delta.content:
                 content += delta.content
+    if not content.strip():
+        print(f"⚠️ LLM 正文为空: finish_reason={finish_reason}, completion={usage and usage.get('completion_tokens')}, "
+              f"max_tokens={max_tokens}(思考烧光配额或截断,建议加大 max_tokens/降低 reasoning_effort)")
     return content, usage
 
 def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
@@ -93,7 +99,7 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
         try:
             content, _u = _stream_chat(client, "deepseek-v4-pro",
                                        [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-                                       max_tokens, extra_headers)
+                                       max_tokens, extra_headers, reasoning_effort="medium")
             return content.strip()
 
         except Exception as e:
@@ -124,7 +130,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
         try:
             content, usage = _stream_chat(client, "deepseek-v4-pro",
                                           [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-                                          max_tokens, extra_headers)
+                                          max_tokens, extra_headers, reasoning_effort="medium")
             if usage:
                 usage_info.update(usage)
             shim = SimpleNamespace(model="deepseek-v4-pro", choices=[
