@@ -11,6 +11,17 @@ import pathlib
 
 # Read and cache once
 _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
+
+_DS_CLIENT = None
+
+def _deepseek_client():
+    """共享 OpenAI 客户端(httpx 连接池复用):每调用新建客户端=数百次 TCP+TLS
+    握手,长跑(GUI 管线 30min+)放大瞬时连接失败;复用后握手次数骤减。"""
+    global _DS_CLIENT
+    if _DS_CLIENT is None:
+        _DS_CLIENT = OpenAI(base_url=cfg("claude", "base_url"),
+                            api_key=cfg("claude", "api_key"), timeout=300)
+    return _DS_CLIENT
 with _CFG_PATH.open("r", encoding="utf-8") as _f:
     _CFG = json.load(_f)
 
@@ -45,9 +56,7 @@ def extract_video_frames_data_urls(video_path: str, n_frames: int = 4):
 
 
 def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
-    base_url = cfg("claude", "base_url")
-    api_key = cfg("claude", "api_key")
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client = _deepseek_client()
     pass  # deepseek-v4-pro output cap is 393k, no clamping (old deepseek-chat's 8192 would truncate long code)
 
     if log_id is None:
@@ -80,20 +89,18 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = min(30.0, (2**retry_count) * 2) + random.random()  # 长退避:覆盖连接闪断
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
 
 def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
-    base_url = cfg("claude", "base_url")
-    api_key = cfg("claude", "api_key")
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client = _deepseek_client()
     pass  # deepseek-v4-pro output cap is 393k, no clamping (old deepseek-chat's 8192 would truncate long code)
 
     if log_id is None:
@@ -131,12 +138,12 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = min(30.0, (2**retry_count) * 2) + random.random()  # 长退避:覆盖连接闪断
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
@@ -146,9 +153,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
 def request_vlm_images(prompt: str, image_paths: list, log_id=None, max_tokens: int = 800, max_retries: int = 3):
     """Multi-image VLM request. 2026-11-25 起 Critic 走 DeepSeek V4.1-Flash(视觉):
     输出上限 393k;思考型先烧推理 token,预算耗尽 content 为空,故下限 4000。"""
-    base_url = cfg("claude", "base_url")
-    api_key = cfg("claude", "api_key")
-    client = OpenAI(base_url=base_url, api_key=api_key)
+    client = _deepseek_client()
     max_tokens = max(max_tokens, 4000)
 
     content = [{"type": "text", "text": prompt}]
@@ -233,7 +238,7 @@ def request_gemini_with_video(prompt: str, video_path: str, log_id=None, max_tok
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
             delay = (2**retry_count) * 0.2 + random.random() * 0.2
             print(f"Retry {retry_count}/{max_retries} after error: {e}, waiting {delay:.2f}s...")
             time.sleep(delay)
@@ -306,7 +311,7 @@ def request_gemini_video_img(
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
             delay = (2**retry_count) * 0.2 + random.random() * 0.2
             print(f"Retry {retry_count}/{max_retries} after error: {e}, waiting {delay:.2f}s...")
             time.sleep(delay)
@@ -388,7 +393,7 @@ def request_gemini_video_img_token(
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
             delay = (2**retry_count) * 0.2 + random.random() * 0.2
             print(f"Retry {retry_count}/{max_retries} after error: {e}, waiting {delay:.2f}s...")
             time.sleep(delay)
@@ -434,12 +439,12 @@ def request_gemini(prompt, log_id=None, max_tokens=8000, max_retries=3):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
@@ -492,12 +497,12 @@ def request_gemini_token(prompt, log_id=None, max_tokens=8000, max_retries=3):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
     return None, usage_info
@@ -556,12 +561,12 @@ def request_gpt4o(prompt, log_id=None, max_tokens=8000, max_retries=3):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
@@ -626,12 +631,12 @@ def request_gpt4o_token(prompt, log_id=None, max_tokens=8000, max_retries=3):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
     return None, usage_info
@@ -686,12 +691,12 @@ def request_o4mini(prompt, log_id=None, max_tokens=8000, max_retries=3, thinking
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
@@ -753,12 +758,12 @@ def request_o4mini_token(prompt, log_id=None, max_tokens=8000, max_retries=3, th
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
     return None, usage_info
@@ -807,12 +812,12 @@ def request_gpt5(prompt, log_id=None, max_tokens=1000, max_retries=3):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
@@ -867,12 +872,12 @@ def request_gpt5_token(prompt, log_id=None, max_tokens=1000, max_retries=3):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
     return None, usage_info
@@ -917,12 +922,12 @@ def request_gpt41(prompt, log_id=None, max_tokens=1000, max_retries=3):
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
 
             # Exponential backoff with jitter
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
@@ -982,7 +987,7 @@ def request_gpt41_token(prompt, log_id=None, max_tokens=1000, max_retries=3):
 
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
@@ -1048,10 +1053,10 @@ def request_gpt41_img(prompt, image_path=None, log_id=None, max_tokens=1000, max
         except Exception as e:
             retry_count += 1
             if retry_count >= max_retries:
-                raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
+                raise Exception(f"Failed after {max_retries} attempts. Last error: {type(e).__name__}: {e!r}; cause={e.__cause__!r}")
             delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
             print(
-                f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
+                f"Request failed: {type(e).__name__}: {e!r}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
