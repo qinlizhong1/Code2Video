@@ -210,9 +210,9 @@ def test_codegen_prompt_receives_full_narration(tmp_path, monkeypatch):
     """D1 集成:generate_section_code 的 LLM prompt 必须含讲稿全句(不止 12 字要点)。"""
     inst = TeachingVideoAgent.__new__(TeachingVideoAgent)
     inst.cfg = RunConfig(); inst.output_dir = tmp_path
-    inst.section_timelines = {}; inst.section_videos = {}
+    inst.section_timelines = {}; inst.section_videos = {}; inst.section_codes = {}
     inst.learning_topic = "t"; inst._timing_retried = set()
-    inst.max_code_token_length = 10000
+    inst.max_code_token_length = 10000; inst.max_regenerate_tries = 10
     inst.narration_script = {"sections": [{"id": "section_1", "title": "一",
         "lines": ["当 CPU 需要读取一个数据时,它会首先检查 L1 Cache。"]}]}
     (tmp_path / "narration_script.json").write_text("{}", encoding="utf-8")
