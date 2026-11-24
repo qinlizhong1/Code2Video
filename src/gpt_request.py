@@ -44,7 +44,7 @@ def extract_video_frames_data_urls(video_path: str, n_frames: int = 4):
     return urls
 
 
-def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=3):
+def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     client = OpenAI(base_url=base_url, api_key=api_key)
@@ -83,14 +83,14 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=3):
                 raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
 
             # Exponential backoff with jitter
-            delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
+            delay = min(30.0, (2**retry_count) * 2) + random.random()  # 长退避:覆盖连接闪断
             print(
                 f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
             time.sleep(delay)
 
 
-def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
+def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
     base_url = cfg("claude", "base_url")
     api_key = cfg("claude", "api_key")
     client = OpenAI(base_url=base_url, api_key=api_key)
@@ -134,7 +134,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=3):
                 raise Exception(f"Failed after {max_retries} attempts. Last error: {str(e)}")
 
             # Exponential backoff with jitter
-            delay = (2**retry_count) * 0.1 + (random.random() * 0.1)
+            delay = min(30.0, (2**retry_count) * 2) + random.random()  # 长退避:覆盖连接闪断
             print(
                 f"Request failed with error: {str(e)}. Retrying in {delay:.2f} seconds... (Attempt {retry_count}/{max_retries})"
             )
