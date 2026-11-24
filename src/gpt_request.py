@@ -1,4 +1,5 @@
 import openai
+from types import SimpleNamespace
 import time
 import random
 import os
@@ -55,6 +56,29 @@ def extract_video_frames_data_urls(video_path: str, n_frames: int = 4):
     return urls
 
 
+
+def _stream_chat(client, model, messages, max_tokens, extra_headers=None):
+    """流式请求并聚合为 (content, usage)。长思考(v4-pro 50-180s)期间非流式连接
+    零流量,会被代理/NAT 当死链掐断(RemoteProtocolError: incomplete chunked read);
+    流式让 chunk 持续到达,连接保活。"""
+    content, usage = "", None
+    stream = client.chat.completions.create(
+        model=model, messages=messages, max_tokens=max_tokens,
+        stream=True, stream_options={"include_usage": True},
+        extra_headers=extra_headers,
+    )
+    for chunk in stream:
+        u = getattr(chunk, "usage", None)
+        if u:
+            usage = {"prompt_tokens": u.prompt_tokens,
+                     "completion_tokens": u.completion_tokens,
+                     "total_tokens": u.total_tokens}
+        if chunk.choices:
+            delta = chunk.choices[0].delta
+            if delta and delta.content:
+                content += delta.content
+    return content, usage
+
 def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
     client = _deepseek_client()
     pass  # deepseek-v4-pro output cap is 393k, no clamping (old deepseek-chat's 8192 would truncate long code)
@@ -67,24 +91,10 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
     retry_count = 0
     while retry_count < max_retries:
         try:
-            response = client.chat.completions.create(
-                model="deepseek-v4-pro",
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": prompt,
-                            },
-                        ],
-                    }
-                ],
-                max_tokens=max_tokens,
-                extra_headers=extra_headers,
-            )
-
-            return response.choices[0].message.content.strip()
+            content, _u = _stream_chat(client, "deepseek-v4-pro",
+                                       [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+                                       max_tokens, extra_headers)
+            return content.strip()
 
         except Exception as e:
             retry_count += 1
@@ -112,28 +122,14 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
     retry_count = 0
     while retry_count < max_retries:
         try:
-            completion = client.chat.completions.create(
-                model="deepseek-v4-pro",
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": prompt,
-                            },
-                        ],
-                    }
-                ],
-                max_tokens=max_tokens,
-                extra_headers=extra_headers,
-            )
-            # --- MODIFIED: token usage ---
-            if completion.usage:
-                usage_info["prompt_tokens"] = completion.usage.prompt_tokens
-                usage_info["completion_tokens"] = completion.usage.completion_tokens
-                usage_info["total_tokens"] = completion.usage.total_tokens
-            return completion, usage_info
+            content, usage = _stream_chat(client, "deepseek-v4-pro",
+                                          [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
+                                          max_tokens, extra_headers)
+            if usage:
+                usage_info.update(usage)
+            shim = SimpleNamespace(model="deepseek-v4-pro", choices=[
+                SimpleNamespace(message=SimpleNamespace(content=content))])
+            return shim, usage_info
 
         except Exception as e:
             retry_count += 1
