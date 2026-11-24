@@ -121,3 +121,31 @@ def test_code_only_reads_outline_resolution(tmp_path):
     assert r.status_code == 200
     cmd = mgr.calls[0]["cmd"]
     assert cmd[cmd.index("--resolution") + 1] == "720p"
+
+
+def test_reasoning_effort_setter_validates():
+    """规格外值(如 medium)不允许进入:只认 low/high/max,None=不传走默认 high。"""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "src"))
+    import gpt_request as g
+    g.set_reasoning_effort("low")
+    assert g._REASONING_EFFORT == "low"
+    g.set_reasoning_effort("medium")          # 规格外 → None
+    assert g._REASONING_EFFORT is None
+    g.set_reasoning_effort(None)
+    assert g._REASONING_EFFORT is None
+
+
+def test_pipeline_threads_reasoning_effort(tmp_path):
+    from server import create_app
+    (tmp_path / "scripts").mkdir(parents=True)
+    (tmp_path / "scripts" / "t.json").write_text(
+        '{"topic": "T", "sections": [{"id": "section_1", "title": "t", "lines": ["l"]}]}', encoding="utf-8")
+    mgr = FakeManager()
+    app = create_app(jobs=mgr, store_dir=tmp_path / "scripts", cases_root=tmp_path / "CASES")
+    tc = TestClient(app)
+    tc.post("/api/jobs/pipeline", json={"script_name": "t.json", "prefix": "P", "reasoning_effort": "low"})
+    cmd = mgr.calls[0]["cmd"]
+    assert cmd[cmd.index("--reasoning_effort") + 1] == "low"
+    tc.post("/api/jobs/pipeline", json={"script_name": "t.json", "prefix": "P2"})   # 不传=不加旗标
+    assert "--reasoning_effort" not in mgr.calls[1]["cmd"]

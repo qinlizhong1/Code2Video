@@ -1808,6 +1808,8 @@ def build_and_parse_args():
     parser.add_argument("--force_code_render", action="store_true", help="code_only 忽略增量全量重渲")
     parser.add_argument("--engine", choices=["manim", "blender", "remotion"], default="manim", help="rendering engine for section code + render loop")
     parser.add_argument("--resolution", choices=["480p", "720p", "1080p"], default="480p", help="render resolution (always 15fps; 720p≈2x render time, 1080p≈3-5x)")
+    parser.add_argument("--reasoning_effort", choices=["default", "low", "high", "max"], default="default",
+                        help="LLM thinking effort (DeepSeek V4: low/high/max; default=API 默认 high)")
     parser.add_argument("--lecture_panel", action="store_true", help="显示左侧讲义栏(默认纯净模式:无讲义栏,动画居中全屏)")
     parser.add_argument("--max_semantic_rewrites", type=int, default=2, help="语义不符时的最大重写次数(重写后复检)")
 
@@ -1816,6 +1818,8 @@ def build_and_parse_args():
 
 if __name__ == "__main__":
     args = build_and_parse_args()
+    from gpt_request import set_reasoning_effort
+    set_reasoning_effort(None if args.reasoning_effort == "default" else args.reasoning_effort)
 
     if args.script_file:
         script_path = Path(args.script_file)

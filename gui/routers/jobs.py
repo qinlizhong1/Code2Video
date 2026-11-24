@@ -54,6 +54,9 @@ def start_pipeline(request: Request, body: dict):
     resolution = body.get("resolution") or "480p"
     if resolution != "480p":
         cmd += ["--resolution", resolution]
+    effort = body.get("reasoning_effort") or "default"
+    if effort != "default":
+        cmd += ["--reasoning_effort", effort]
     voice = _settings_voice(request)
     if voice != "zh-CN-XiaoxiaoNeural":
         cmd += ["--tts_voice", voice]

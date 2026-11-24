@@ -13,6 +13,15 @@ import pathlib
 # Read and cache once
 _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
 
+_REASONING_EFFORT = None  # None=不传(官方默认 high);仅 low/high/max 为规格内值
+
+
+def set_reasoning_effort(level):
+    """进程内思考档位(GUI/CLI 透传)。规格外值一律归 None(走默认),拒绝静默歧义。"""
+    global _REASONING_EFFORT
+    _REASONING_EFFORT = level if level in ("low", "high", "max") else None
+
+
 _DS_CLIENT = None
 
 def _deepseek_client():
@@ -99,7 +108,7 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
         try:
             content, _u = _stream_chat(client, "deepseek-v4-pro",
                                        [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-                                       max_tokens, extra_headers, reasoning_effort="medium")
+                                       max_tokens, extra_headers, reasoning_effort=_REASONING_EFFORT)
             return content.strip()
 
         except Exception as e:
@@ -130,7 +139,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
         try:
             content, usage = _stream_chat(client, "deepseek-v4-pro",
                                           [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-                                          max_tokens, extra_headers, reasoning_effort="medium")
+                                          max_tokens, extra_headers, reasoning_effort=_REASONING_EFFORT)
             if usage:
                 usage_info.update(usage)
             shim = SimpleNamespace(model="deepseek-v4-pro", choices=[

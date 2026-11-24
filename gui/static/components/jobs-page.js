@@ -22,6 +22,13 @@ const JobsPage = {
         <option value="720p">720P(推荐)</option>
         <option value="1080p">1080P(慢)</option>
       </select>
+      <span>思考档:</span>
+      <select v-model="form.reasoning_effort" title="LLM 思考量:low 快而浅,high 默认均衡,max 最深最慢">
+        <option value="default">默认(high)</option>
+        <option value="low">low(快)</option>
+        <option value="high">high</option>
+        <option value="max">max(最深)</option>
+      </select>
       <span class="row" style="gap:4px;flex-wrap:nowrap"><span>输出前缀:</span><input v-model="form.prefix" placeholder="如 V1"></span>
       <label class="row" style="gap:4px"><input type="checkbox" v-model="form.feedback"> Critic 反馈(更慢,排版更优)</label>
       <label class="row" style="gap:4px" title="纯净模式:画面不显示左侧讲义文字,动画居中全屏"><input type="checkbox" v-model="form.clean"> 纯净模式(无讲义栏)</label>
@@ -75,7 +82,7 @@ const JobsPage = {
   setup() {
     const scripts = ref([]);
     const jobs = ref([]);
-    const form = Vue.reactive({ script_name: "", prefix: "GUI" + Date.now().toString(36).slice(-4).toUpperCase(), feedback: true, engine: "manim", resolution: "480p", clean: true });
+    const form = Vue.reactive({ script_name: "", prefix: "GUI" + Date.now().toString(36).slice(-4).toUpperCase(), feedback: true, engine: "manim", resolution: "480p", reasoning_effort: "default", clean: true });
     const starting = ref(false);
     const mutexMsg = ref("");
     const active = ref(null);
