@@ -430,8 +430,18 @@ const ManualPage = {
       poll(job_id, "配音字幕中…", refresh);
     }
 
+    // 切页回来:poll 链随组件销毁而死,回查仍在跑的 code_only 任务恢复进度显示
+    async function reattachJob() {
+      try {
+        const jobs = await (await fetch("/api/jobs")).json();
+        const run = jobs.find(j => j.status === "running" && j.kind === "code_only");
+        if (run) poll(run.id, "code_only 渲染中…", refresh);
+      } catch (e) { /* 查询失败不阻塞页面加载 */ }
+    }
+
     onMounted(async () => {
       await loadCases();
+      reattachJob();
       scripts.value = await (await fetch("/api/scripts")).json();
       // #/manual?case=<prefix>/<name> 直开(供作品库跳转)
       const q = location.hash.split("?")[1];
