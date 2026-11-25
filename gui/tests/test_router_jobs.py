@@ -246,3 +246,15 @@ def test_job_log_polling_endpoint(client):
     assert any(m.get("log") == "echo hi" for m in data)
     r404 = client.get("/api/jobs/nope/log")
     assert r404.status_code == 404
+
+
+def test_patch_job_cmd(client):
+    """B3 GUI 入口:行块局部 patch 任务(与 pipeline 共用互斥锁)。"""
+    r = client.post("/api/jobs/patch", json={"case_dir": "P1_CLAUDE/0-主题", "section_id": "section_5",
+                                             "line_no": 3, "instruction": "箭头应从客户端指向服务器"})
+    assert r.status_code == 200 and r.json() == {"job_id": "job-42"}
+    call = client.app.state.fake.calls[-1]
+    assert call["mutex"] == "pipeline" and call["kind"] == "patch"
+    cmd = call["cmd"]
+    assert "--patch_line" in cmd and "section_5:3" in cmd
+    assert "--instruction" in cmd and "客户端" in " ".join(cmd)

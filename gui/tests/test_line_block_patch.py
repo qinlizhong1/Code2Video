@@ -75,3 +75,39 @@ def test_agent_has_patch_line_entry():
     """CLI --patch_line + patch_section_line 方法(局部重生成入口,失败回退原码)。"""
     assert "--patch_line" in AGENT_SRC and "def patch_section_line" in AGENT_SRC
     assert "patch_regression_errors" in AGENT_SRC     # 回归检查接线
+
+
+def test_semantic_rewrite_budget():
+    """按分预算(§11.2):高分直过/中分一次/低分全预算/无分保守全预算。"""
+    from line_block_patch import semantic_rewrite_budget
+    assert semantic_rewrite_budget(0.97, 2) == 0
+    assert semantic_rewrite_budget(0.95, 2) == 0
+    assert semantic_rewrite_budget(0.90, 2) == 1
+    assert semantic_rewrite_budget(0.84, 2) == 2
+    assert semantic_rewrite_budget(0.60, 1) == 1
+    assert semantic_rewrite_budget(None, 2) == 2
+
+
+def test_route_repairs_patch_vs_regen():
+    """分型路由(§11.1):问题行少且都有行号→行块 patch;多/缺行定位→整节。"""
+    from line_block_patch import route_repairs
+    one = [{"line": 3, "kind": "knowledge", "text": "方向反了"}]
+    assert route_repairs(one) == {"strategy": "patch", "lines": [3]}
+    three = [{"line": i, "kind": "semantic", "text": "x"} for i in (1, 2, 3)]
+    assert route_repairs(three)["strategy"] == "patch"
+    five = [{"line": i, "kind": "semantic", "text": "x"} for i in range(1, 6)]
+    assert route_repairs(five)["strategy"] == "regen"          # >3 处 → 整节
+    no_line = [{"kind": "semantic", "text": "整体问题"}]
+    assert route_repairs(no_line)["strategy"] == "regen"
+    assert route_repairs([])["strategy"] == "skip"
+
+
+def test_agent_budget_and_routing_wired():
+    assert "semantic_rewrite_budget" in AGENT_SRC and "route_repairs" in AGENT_SRC
+    assert "_last_sem_issues" in AGENT_SRC                    # 结构化问题缓存(带行号/类型)
+    assert AGENT_SRC.count("needs_review") >= 3               # 行级+节级转人工戳记
+
+
+def test_library_review_has_patch_entry():
+    lib = (Path(__file__).resolve().parent.parent / "static" / "components" / "library-page.js").read_text(encoding="utf-8")
+    assert "patchLine" in lib and "/api/jobs/patch" in lib

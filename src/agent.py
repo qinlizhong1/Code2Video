@@ -20,6 +20,7 @@ from timeline import merge_scene, scene_entry, load_overrides, save_override
 from storyboard_checks import animation_specificity_violations
 from vision_plan import (build_plan_prompt, parse_plan_response, storyboard_landing_rate,
                          code_entity_coverage, compact_plan_for_prompt, semantic_sample_times)
+from line_block_patch import semantic_rewrite_budget, route_repairs
 
 BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
 REMOTION_DIR = Path(__file__).resolve().parent / "remotion"
@@ -1109,10 +1110,16 @@ class TeachingVideoAgent:
             )
 
     def _run_feedback_loops(self, section: Section, section_id: str):
-        """轮1:语义(重写→复检,至多 max_semantic_rewrites 次);轮2+:排版。"""
-        # —— 语义闭环(加深):检查→(不符)重写→复检,重写至多 budget 次 ——
-        budget = max(1, getattr(self, "max_semantic_rewrites", 2))
+        """轮1:语义(按分预算+分型路由);轮2+:排版。
+
+        §11.1/§11.2:高分直过;问题少且有行号定位→行块 patch(省一个量级);
+        预算尽/修复失败→needs_review 转人工,不无限烧。
+        """
+        # —— 语义闭环:检查→(按分预算)分型修复→复检 ——
+        max_rw = max(1, getattr(self, "max_semantic_rewrites", 2))
+        engine = getattr(getattr(self, "cfg", None), "engine", "manim")
         rewrites = 0
+        needs_review = False
         while True:
             current_video = self.section_videos.get(section_id)
             if not current_video:
@@ -1120,22 +1127,50 @@ class TeachingVideoAgent:
                 return
             try:
                 feedback = self.get_mllm_feedback(section, current_video, round_number=1)
+                rows = getattr(self, "_last_sem_rows", None) or []
+                score = (sum(1 for r in rows if r.get("match")) / len(rows)) if rows else None
+                budget = semantic_rewrite_budget(score, max_rw)
                 if not feedback.has_issues:
                     break
+                if score is not None and score >= 0.95:
+                    print(f"✅ {section_id} 对齐分 {score:.0%} ≥95%,高分直过")
+                    break
                 if rewrites >= budget:
-                    print(f"⚠️ {self.learning_topic} {section_id} 语义重写预算耗尽({budget}),残留不匹配已记录")
+                    print(f"⚠️ {section_id} 语义修复预算耗尽(分数 {score if score is None else f'{score:.0%}'},预算 {budget}),残留问题转人工")
+                    needs_review = True
                     break
                 rewrites += 1
-                print(f"🔁 {self.learning_topic} {section_id} 语义重写 {rewrites}/{budget}")
-                ok = self.optimize_with_feedback(section, feedback)
+                route = route_repairs(getattr(self, "_last_sem_issues", None) or [])
+                if route["strategy"] == "patch" and engine == "manim":
+                    print(f"🩹 {section_id} 分型路由:行块 patch 第 {route['lines']} 行(重写 {rewrites}/{budget})")
+                    ok = True
+                    for ln in route["lines"]:
+                        issue = next((i for i in self._last_sem_issues if i.get("line") == ln), None)
+                        before = self.section_codes.get(section_id)
+                        after = self.patch_section_line(section_id, ln, (issue or {}).get("text", "修复该行画面与讲稿不一致"))
+                        if after == before:
+                            ok = False      # 该行 patch 被回归检查回退
+                    if not ok:
+                        print(f"↩️ {section_id} 行块 patch 未通过回归,回退整节重写")
+                        ok = self.optimize_with_feedback(section, feedback)
+                else:
+                    print(f"🔁 {section_id} 语义重写 {rewrites}/{budget}(整节,策略 {route['strategy']})")
+                    ok = self.optimize_with_feedback(section, feedback)
                 if not ok:
-                    print(f"⚠️ {self.learning_topic} {section_id} 语义重写失败,保留当前版本")
+                    print(f"⚠️ {section_id} 语义重写失败,保留当前版本")
+                    needs_review = True
                     break
             except Exception as e:
                 print(f"⚠️ {self.learning_topic} {section_id} 语义轮异常: {e}")
                 break
 
-        # —— 闭环次数入档 ——
+        # —— 闭环次数 + 人工戳记入档 ——
+        try:
+            if needs_review:
+                self._merge_alignment(section_id, "needs_review", True)
+                print(f"👀 {section_id} 已标记 needs_review(审核台优先处理)")
+        except Exception as e:
+            print(f"⚠️ alignment needs_review 戳记失败: {e}")
         try:
             p = self.output_dir / "alignment.json"
             data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
@@ -1425,6 +1460,7 @@ class TeachingVideoAgent:
             rows_for_metrics = []
             contents = []
             batches_failed = 0
+            self._last_sem_issues = []          # 结构化问题缓存(行号+类型+指令文本,供分型路由)
             anims = getattr(section, "animations", None) or []
             batch, batch_frames = [], 0
             batches = []
@@ -1484,6 +1520,11 @@ class TeachingVideoAgent:
                             f"(缺:{missing or '画面无对应元素'}); "
                             f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画,方向/顺序必须与视觉规划一致"
                         )
+                        self._last_sem_issues.append({
+                            "line": gi + 1,
+                            "kind": "knowledge" if bool(ok) and not bool(rel_ok) else "semantic",
+                            "text": improvements[-1],
+                        })
                         has_issues = True
 
             print(f"🧠 {self.learning_topic} {section.id} 语义检查: "

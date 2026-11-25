@@ -114,3 +114,25 @@ def patch_regression_errors(patched: str, original: str, exports: dict) -> list:
             if s not in still_defined:
                 errors.append(f"块{line_no}契约符号 {s!r} 在 patch 后消失(后块将断引用)")
     return errors
+
+
+def semantic_rewrite_budget(score: float | None, max_rewrites: int = 2) -> int:
+    """按分预算(§11.2):≥0.95 直过;0.85-0.95 一次定向;<0.85 全预算;无分(解析失败)保守全预算。"""
+    if score is None:
+        return max(1, max_rewrites)
+    if score >= 0.95:
+        return 0
+    if score >= 0.85:
+        return min(1, max_rewrites)
+    return max(1, max_rewrites)
+
+
+def route_repairs(issues: list, max_patch_lines: int = 3) -> dict:
+    """分型路由(§11.1):问题少且都有行号定位→行块 patch(省一个量级 token);
+    问题多/缺行定位→整节重生成;无问题→skip。"""
+    if not issues:
+        return {"strategy": "skip", "lines": []}
+    lines = [i.get("line") for i in issues if isinstance(i, dict) and i.get("line")]
+    if lines and len(lines) == len(issues) and len(lines) <= max_patch_lines:
+        return {"strategy": "patch", "lines": lines}
+    return {"strategy": "regen", "lines": []}

@@ -136,6 +136,27 @@ def start_retime(request: Request, body: dict):
     return {"job_id": job_id}
 
 
+@router.post("/patch")
+def start_patch(request: Request, body: dict):
+    """B3 行块局部 patch:只重写指定问题行(依赖契约+回归检查兜底)。"""
+    case = _resolve_case(request, body["case_dir"])
+    cmd = [
+        request.app.state.venv_py, "agent.py",
+        "--patch_line", f"{body['section_id']}:{int(body['line_no'])}",
+        "--case_dir", case,
+        "--no_feedback",
+    ]
+    if body.get("lecture_panel"):
+        cmd += ["--lecture_panel"]
+    if body.get("instruction"):
+        cmd += ["--instruction", str(body["instruction"])]
+    try:
+        job_id = _jobs(request).start("patch", cmd, mutex="pipeline")
+    except MutexHeldError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"job_id": job_id}
+
+
 @router.post("/regen")
 def start_regen(request: Request, body: dict):
     case = _resolve_case(request, body["case_dir"])

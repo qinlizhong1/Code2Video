@@ -66,6 +66,8 @@ const LibraryPage = {
             <div class="muted">第 {{ r.i + 1 }} 行 · {{ r.t }}s</div>
             <div style="margin-top:4px">{{ r.line }}</div>
           </div>
+          <button style="align-self:center" title="只重写这一行的动画块(依赖契约+回归检查兜底,比整节重生成快一个量级)"
+                  @click="patchLine(r)">🩹 行块修复</button>
         </div>
       </div>
       </div>
@@ -147,6 +149,21 @@ const LibraryPage = {
       poll();
     }
 
+    async function patchLine(r) {
+      const sid = reviewSec.value;
+      const instruction = prompt(`第 ${r.i + 1} 行局部修复(只重写该行动画块,带依赖契约与回归检查):\n讲稿:${r.line}\n\n修复指令(方向/顺序/缺失元素…):`, "");
+      if (!instruction) return;
+      const relPath = detail.value.path;
+      const i = relPath.indexOf("CASES/");
+      const caseDir = relPath.slice(i + 6);
+      const resp = await fetch("/api/jobs/patch", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ case_dir: caseDir, section_id: sid, line_no: r.i + 1, instruction }),
+      });
+      if (!resp.ok) { alert("启动失败: " + ((await resp.json()).detail || resp.status)); return; }
+      alert("🩹 行块修复任务已启动;进度与日志见「生成任务」页");
+    }
+
     async function delCase(c) {
       if (!confirm(`删除「${c.topic}」?\n路径 ${c.path}\n成片与全部分节媒体将一并删除,不可恢复!`)) return;
       const r = await fetch("/api/cases", {
@@ -159,6 +176,6 @@ const LibraryPage = {
 
     onMounted(load);
 
-    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen, delCase, engineOf, engineName, engineStyle, manualRef };
+    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, patchLine, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen, delCase, engineOf, engineName, engineStyle, manualRef };
   },
 };
