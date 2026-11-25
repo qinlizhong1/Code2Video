@@ -128,6 +128,18 @@ class JobManager:
         except ProcessLookupError:
             return False
 
+    def remove(self, job_id: str) -> str:
+        """删除已结束任务的记录;'ok' / 'running'(拒删) / 'missing'。"""
+        with self._global:
+            job = self._jobs.get(job_id)
+            if not job:
+                return "missing"
+            if job.status == "running":
+                return "running"
+            del self._jobs[job_id]
+        self._save_state()
+        return "ok"
+
     # -- queries -----------------------------------------------------------
 
     def get(self, job_id: str) -> dict:

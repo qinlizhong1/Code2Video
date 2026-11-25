@@ -51,6 +51,18 @@ def load_script(store_dir: Path, filename: str) -> dict:
     return data
 
 
+def delete_script(store_dir: Path, filename: str) -> bool:
+    """删除讲稿文件;返回是否存在。仅接受 store 内的 .json,防越界。"""
+    store_dir = Path(store_dir).resolve()
+    path = (store_dir / filename).resolve()
+    if not path.is_relative_to(store_dir) or path.suffix != ".json":
+        raise InvalidScriptError(f"非法讲稿名: {filename!r}")
+    if not path.exists():
+        return False
+    path.unlink()
+    return True
+
+
 def list_scripts(store_dir: Path) -> list:
     store_dir = Path(store_dir)
     if not store_dir.exists():

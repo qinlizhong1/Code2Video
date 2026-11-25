@@ -175,6 +175,16 @@ def cancel_job(job_id: str, request: Request):
     return {"cancelled": ok}
 
 
+@router.delete("/{job_id}")
+def delete_job(job_id: str, request: Request):
+    result = _jobs(request).remove(job_id)
+    if result == "missing":
+        raise HTTPException(status_code=404, detail="job not found")
+    if result == "running":
+        raise HTTPException(status_code=409, detail="任务运行中,请先取消再删除")
+    return {"ok": True}
+
+
 @router.get("/{job_id}/log")
 def job_log(job_id: str, request: Request, n: int = 400):
     """轮询版日志尾巴:替代 SSE 长连接——应用层零长连接后,浏览器对 localhost

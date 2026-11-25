@@ -23,7 +23,10 @@ const ScriptEditor = {
           <div>{{ s.topic }}</div>
           <div class="muted">{{ s.name }}</div>
         </div>
-        <div class="meta">{{ s.sections }}节·{{ Math.round(s.est_seconds/60) }}分</div>
+        <div class="row" style="margin-left:auto;gap:6px;align-items:center">
+          <div class="meta">{{ s.sections }}节·{{ Math.round(s.est_seconds/60) }}分</div>
+          <button class="danger" style="padding:2px 8px" @click.stop="delScript(s)">删</button>
+        </div>
       </div>
       <div v-if="!scripts.length" class="muted">暂无讲稿</div>
     </div>
@@ -170,6 +173,16 @@ const ScriptEditor = {
 
     async function loadList() {
       scripts.value = await (await fetch("/api/scripts")).json();
+    }
+    async function delScript(s) {
+      if (!confirm(`删除讲稿「${s.topic}」(${s.name})?不可恢复!`)) return;
+      const r = await fetch("/api/scripts/" + encodeURIComponent(s.name), { method: "DELETE" });
+      if (!r.ok) { alert("删除失败: " + ((await r.json()).detail || r.status)); return; }
+      // 删的正是当前编辑稿:清空编辑态,防 1.5s 防抖保存把已删文件写回(createBlank 同款坑)
+      if (current.value && current.value.name === s.name) {
+        clearTimeout(saveTimer); saveTimer = null; script.value = null; current.value = null;
+      }
+      loadList();
     }
     async function open(name) {
       if (saveTimer) { clearTimeout(saveTimer); await save(); }
@@ -375,7 +388,7 @@ const ScriptEditor = {
     return {
       scripts, script, snapshots, snap, current, activeIdx, overview, saveState, genJob, genMsg, draft, paint, genEngine,
       sec, totalLines, estMinutes, estSec, estLines,
-      generate, createBlank, open, openSnapshot, saveAsMaster, runPaintability, paintVerdict,
+      generate, createBlank, open, openSnapshot, saveAsMaster, runPaintability, paintVerdict, delScript,
       touch, addSection, delSection, splitSection, mergeUp,
       addLine, delLine, moveLine, autoGrow, preview,
     };

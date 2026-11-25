@@ -31,6 +31,15 @@ class FakeManager:
     def cancel(self, job_id):
         return True
 
+    def remove(self, job_id):
+        j = self.jobs.get(job_id)
+        if not j:
+            return "missing"
+        if j["status"] == "running":
+            return "running"
+        del self.jobs[job_id]
+        return "ok"
+
     def events(self, job_id):
         yield {"log": "echo hi"}
 

@@ -25,7 +25,10 @@ const ManualPage = {
             <div>{{ c.name }}</div>
             <div class="muted">{{ c.prefix }} · {{ c.bound_topic ? '稿: ' + c.bound_topic : '无讲稿' }}</div>
           </div>
-          <div class="meta">{{ c.engine }} · {{ c.sections }}节</div>
+          <div class="row" style="margin-left:auto;gap:6px;align-items:center">
+            <div class="meta">{{ c.engine }} · {{ c.sections }}节</div>
+            <button class="danger" style="padding:2px 8px" @click.stop="delManual(c)">删</button>
+          </div>
         </div>
         <div v-if="!cases.length" class="muted">暂无 case</div>
       </div>
@@ -439,6 +442,18 @@ const ManualPage = {
       } catch (e) { /* 查询失败不阻塞页面加载 */ }
     }
 
+    // 复用作品库的 DELETE /api/cases 物理删目录;删的是当前打开的 case 时退回列表
+    async function delManual(c) {
+      if (!confirm(`删除案例「${c.prefix}/${c.name}」?\n全部 section 代码与媒体将一并删除,不可恢复!`)) return;
+      const r = await fetch("/api/cases", {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: c.prefix + "/" + c.name }),
+      });
+      if (!r.ok) { alert("删除失败: " + ((await r.json()).detail || r.status)); return; }
+      if (cur.value && cur.value.prefix === c.prefix && cur.value.name === c.name) back();
+      loadCases();
+    }
+
     onMounted(async () => {
       await loadCases();
       reattachJob();
@@ -457,7 +472,7 @@ const ManualPage = {
     return { cases, cur, detail, narration, scripts, pickScript, draft, engines, job, forceRender, showProds,
              selectedSec, selectedLine, framesOf, narrSavedMsg, saveNarration,
              expandedSecs, toggleSection, setExpandAll, addNarrLine, secFrames, expandNarrFor, autoGrow,
-             rel, lintText, back, create, open, saveSection, addSection, delSection, bind, render, voice,
+             rel, lintText, back, create, open, saveSection, addSection, delSection, bind, render, voice, delManual,
              selectSec, selectLine };
   },
 };

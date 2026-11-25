@@ -1,6 +1,7 @@
 """Library endpoints: case list/detail, media streaming (Range), Finder reveal."""
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -62,6 +63,14 @@ def put_storyboard(request: Request, body: dict):
             sb_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             return {"ok": True, "section": sec}
     raise HTTPException(status_code=404, detail=f"storyboard 无 {section_id}")
+
+
+@router.delete("/cases")
+def delete_case(request: Request, body: dict):
+    """物理删除 case 目录(成片/分节媒体/讲稿快照一并删除,不可恢复)。"""
+    case = _resolve_case(request, body["path"])
+    shutil.rmtree(case)
+    return {"ok": True}
 
 
 @router.get("/cases")

@@ -76,6 +76,7 @@ const JobsPage = {
       <span class="muted">{{ j.status }}</span>
       <span class="muted" style="margin-left:auto">{{ new Date(j.started_at*1000).toLocaleString() }}</span>
       <button v-if="j.status==='running'" class="danger" @click.stop="cancelId(j.id)">取消</button>
+      <button v-else class="danger" style="margin-left:6px" @click.stop="delJob(j.id)">删除</button>
     </div>
   </div>
 </div>
@@ -247,13 +248,19 @@ const JobsPage = {
       await fetch("/api/jobs/" + id + "/cancel", { method: "POST" });
       loadJobs();
     }
+    async function delJob(id) {
+      const r = await fetch("/api/jobs/" + id, { method: "DELETE" });
+      if (!r.ok) { alert("删除失败: " + ((await r.json()).detail || r.status)); return; }
+      if (active.value && active.value.id === id) active.value = null;   // 正看着的卡片一并撤下
+      loadJobs();
+    }
 
     onMounted(() => { loadScripts(); loadJobs(); setInterval(loadJobs, 4000); });
 
     return {
       scripts, jobs, form, starting, mutexMsg, active, logs, follow, cells,
       videoDone, finalVideo, ppStarted, logBox, steps, stepIdx, topicLabel, activeTopic,
-      startPipeline, startPostprocess, cancel, cancelId, openJob, rel,
+      startPipeline, startPostprocess, cancel, cancelId, openJob, delJob, rel,
     };
   },
 };

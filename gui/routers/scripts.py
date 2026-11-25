@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from scripts_store import InvalidScriptError, list_scripts, load_script, save_script
+from scripts_store import InvalidScriptError, delete_script, list_scripts, load_script, save_script
 from tts_cache import synthesize
 
 router = APIRouter(prefix="/api/scripts", tags=["scripts"])
@@ -62,6 +62,17 @@ def put_script(name: str, request: Request, data: dict):
     except InvalidScriptError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return {"saved": f"{name}.json"}
+
+
+@router.delete("/{filename}")
+def del_script(filename: str, request: Request):
+    try:
+        existed = delete_script(_store(request), filename)
+    except InvalidScriptError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    if not existed:
+        raise HTTPException(status_code=404, detail=f"讲稿不存在: {filename}")
+    return {"deleted": filename}
 
 
 def _gen_cmd(request: Request, topic: str, name: str, sections: int, audience: str, from_section: int | None):

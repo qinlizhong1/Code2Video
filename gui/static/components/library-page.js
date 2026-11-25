@@ -18,6 +18,7 @@ const LibraryPage = {
           对齐 {{ Math.round(c.alignment_score*100) }}{{ c.alignment_score < 0.85 ? ' · 建议逐行审核' : '' }}
         </span>
         <span class="tag">{{ new Date(c.mtime*1000).toLocaleDateString() }}</span>
+        <button class="danger" style="margin-left:auto" @click.stop="delCase(c)">删除</button>
       </div>
     </div>
     <div v-if="!cases.length" class="muted">还没有作品,先去「生成任务」跑一个。</div>
@@ -146,8 +147,18 @@ const LibraryPage = {
       poll();
     }
 
+    async function delCase(c) {
+      if (!confirm(`删除「${c.topic}」?\n路径 ${c.path}\n成片与全部分节媒体将一并删除,不可恢复!`)) return;
+      const r = await fetch("/api/cases", {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: c.path }),
+      });
+      if (!r.ok) { alert("删除失败: " + ((await r.json()).detail || r.status)); return; }
+      load();
+    }
+
     onMounted(load);
 
-    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen, engineOf, engineName, engineStyle, manualRef };
+    return { cases, detail, playing, regenJob, reviewSec, reviewRows, review, scoreStyle, fmtDur, rel, openDetail, play, reveal, regen, delCase, engineOf, engineName, engineStyle, manualRef };
   },
 };
