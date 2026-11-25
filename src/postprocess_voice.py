@@ -161,10 +161,15 @@ def build_section_audio(lines, work_dir: Path, voice: str, cache_dir: Path = Non
 
 def find_section_video(case_dir: Path, section_id: str) -> Path:
     scene = f"{section_id.title().replace('_', '')}Scene.mp4"
-    for quality in ("480p15", "720p30", "1080p60"):
+    # 三引擎锁 15fps,真实目录是 720p15/1080p15;旧 30/60 帧目录仅作历史兜底
+    for quality in ("1080p15", "720p15", "1080p60", "720p30", "480p15"):
         p = case_dir / "media" / "videos" / section_id / quality / scene
         if p.exists():
             return p
+    # Critic 优化会把正片 rename 进 optimized_videos/(管线内存知情,独立进程只认磁盘)——兜底
+    optimized = case_dir / "optimized_videos" / f"{section_id}_optimized.mp4"
+    if optimized.exists():
+        return optimized
     raise FileNotFoundError(f"video for {section_id} not found under {case_dir}/media/videos")
 
 
