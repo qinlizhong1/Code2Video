@@ -82,6 +82,15 @@ lecture |  A1  A2  A3  A4  A5  A6
   不得悬空、不得穿过形状内部;箭头上的动作文字放箭头中点旁。
 - 密度上限: 任意时刻可见动画元素(坐标轴除外)不超过 6 个,超员先 FadeOut 旧元素再放新元素。
 
+3.6 CS SEMANTIC COMPONENTS(教学语义组件,优先使用——节点/数据包/层级/数组不要手拼):
+- self.node_box(label, color, w, h) → 带标签圆角节点(Client/Server/Queue/CPU/Broker…通用)
+- self.packet(text, color) → 数据包/消息芯片
+- self.send_packet(pkt, src, dst, color, run_time) → 网络交互原语:画箭头并驱动数据包从 src 飞到 dst
+  (src/dst 接受节点/网格串如 'B2'/坐标;一次请求-响应=两次调用,方向不可颠倒)
+- self.level_stack(labels, colors, width) → 层级结构(L1/L2/L3/DRAM、协议栈、金字塔),自上而下逐层加宽
+- self.array_bars(values, labels, width) → 数组柱(排序/查找/比较),高度按值、底部对齐;交换两元素=
+  两次 .animate.move_to 对方位置。树/队列等结构用 node_box+Arrow 组合,不要手写坐标。
+
 4. TEACHING CONTENT:
 - Title: {section.title}
 - Lecture Lines: {section.lecture_lines}

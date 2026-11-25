@@ -362,3 +362,134 @@ export const BufferQueue: React.FC<{
     </g>
   );
 };
+
+export const SequenceDiagram: React.FC<{
+  actors: string[];
+  events: { from: number; to: number; label: string; color?: string; progress?: number }[];
+  x?: number; y?: number; width?: number; rowH?: number;
+  opacity?: number;
+}> = ({ actors, events, x = WIDTH / 2, y = HEIGHT / 2 + 20, width = 560, rowH = 64, opacity = 1 }) => {
+  const n = Math.max(actors.length, 2);
+  const laneX = (i: number) => x - width / 2 + (width * (i + 0.5)) / n;
+  const topY = y - (events.length * rowH) / 2;
+  const boxH = 34;
+  return (
+    <g opacity={opacity}>
+      {actors.map((a, i) => (
+        <g key={i}>
+          <rect x={laneX(i) - 62} y={topY} width={124} height={boxH} rx={7}
+                fill="#4a90e2" fillOpacity={0.16} stroke="#5b8dd6" strokeWidth={1.6} />
+          <text x={laneX(i)} y={topY + 21} fill="#e8eaf0" fontSize={13}
+                fontFamily='"PingFang SC", system-ui' textAnchor="middle">{a}</text>
+          <line x1={laneX(i)} y1={topY + boxH} x2={laneX(i)} y2={topY + boxH + events.length * rowH + 8}
+                stroke="#46506a" strokeWidth={1.2} strokeDasharray="6 5" />
+        </g>
+      ))}
+      {events.map((e, i) => {
+        const y0 = topY + boxH + (i + 0.5) * rowH;
+        const p = Math.max(0, Math.min(1, e.progress ?? 1));
+        const x1 = laneX(e.from), x2 = laneX(e.to);
+        const xe = x1 + (x2 - x1) * p;
+        const dir = Math.sign(x2 - x1) || 1;
+        const color = e.color ?? "#e2954a";
+        return (
+          <g key={i}>
+            <line x1={x1} y1={y0} x2={xe} y2={y0} stroke={color} strokeWidth={2.2} />
+            {p > 0.98 ? (
+              <polygon points={`${x2},${y0} ${x2 - dir * 10},${y0 - 5} ${x2 - dir * 10},${y0 + 5}`} fill={color} />
+            ) : null}
+            <text x={(x1 + x2) / 2} y={y0 - 8} fill="#dfe4ee" fontSize={12}
+                  fontFamily='"PingFang SC", system-ui' textAnchor="middle">{e.label}</text>
+          </g>
+        );
+      })}
+    </g>
+  );
+};
+
+export const ArrayBars: React.FC<{
+  values: number[];
+  labels?: string[];
+  highlights?: number[];
+  x?: number; y?: number; width?: number; maxH?: number;
+  opacity?: number;
+}> = ({ values, labels, highlights = [], x = WIDTH / 2, y = HEIGHT / 2 + 40, width = 440, maxH = 150, opacity = 1 }) => {
+  const vmax = Math.max(...values, 1);
+  const n = Math.max(values.length, 1);
+  const bw = width / n - 8;
+  const x0 = x - width / 2;
+  const baseY = y + maxH / 2;
+  return (
+    <g opacity={opacity}>
+      {values.map((v, i) => {
+        const h = Math.max(18, (maxH * v) / vmax);
+        const cx = x0 + i * (width / n) + bw / 2;
+        const hot = highlights.includes(i);
+        return (
+          <g key={i}>
+            <rect x={cx - bw / 2} y={baseY - h} width={bw} height={h} rx={3}
+                  fill={hot ? "#f5b83d" : "#4a90e2"} fillOpacity={hot ? 0.5 : 0.35}
+                  stroke={hot ? "#f5b83d" : "#5b8dd6"} strokeWidth={hot ? 2.2 : 1.4} />
+            <text x={cx} y={baseY + 14} fill="#aab3c2" fontSize={11}
+                  fontFamily='"PingFang SC", system-ui' textAnchor="middle">{labels ? labels[i] : v}</text>
+          </g>
+        );
+      })}
+      <line x1={x0 - 10} y1={baseY} x2={x0 + width + 10} y2={baseY} stroke="#46506a" strokeWidth={1.5} />
+    </g>
+  );
+};
+
+export const TreeLayout: React.FC<{
+  nodes: { id: string; label: string; level: number; slots?: string[] }[];
+  edges: { from: string; to: string; color?: string }[];
+  x?: number; y?: number; width?: number; levelH?: number; nodeW?: number;
+  highlight?: string;
+  opacity?: number;
+}> = ({ nodes, edges, x = WIDTH / 2, y = HEIGHT / 2, width = 520, levelH = 74, nodeW = 92, highlight, opacity = 1 }) => {
+  const byLevel = new Map<number, typeof nodes>();
+  for (const nd of nodes) {
+    const arr = byLevel.get(nd.level) ?? [];
+    arr.push(nd);
+    byLevel.set(nd.level, arr);
+  }
+  const levels = [...byLevel.keys()].sort((a, b) => a - b);
+  const maxCount = Math.max(1, ...levels.map((l) => byLevel.get(l)!.length));
+  const totalH = (levels.length - 1) * levelH + 34;
+  const posOf = (nd: (typeof nodes)[number]) => {
+    const li = levels.indexOf(nd.level);
+    const members = byLevel.get(nd.level)!;
+    const order = members.indexOf(nd);
+    const rowW = (width * members.length) / maxCount;
+    return { cx: x - width / 2 + rowW * (order + 0.5), cy: y - totalH / 2 + li * levelH + 17 };
+  };
+  return (
+    <g opacity={opacity}>
+      {edges.map((e, i) => {
+        const a = nodes.find((nd) => nd.id === e.from);
+        const b = nodes.find((nd) => nd.id === e.to);
+        if (!a || !b) return null;
+        const pa = posOf(a), pb = posOf(b);
+        return <line key={i} x1={pa.cx} y1={pa.cy + 16} x2={pb.cx} y2={pb.cy - 16}
+                     stroke={e.color ?? "#5b8dd6"} strokeWidth={1.6} />;
+      })}
+      {nodes.map((nd) => {
+        const p = posOf(nd);
+        const hot = highlight === nd.id;
+        return (
+          <g key={nd.id}>
+            <rect x={p.cx - nodeW / 2} y={p.cy - 16} width={nodeW} height={32} rx={6}
+                  fill="#4a90e2" fillOpacity={hot ? 0.32 : 0.13}
+                  stroke={hot ? "#f5b83d" : "#5b8dd6"} strokeWidth={hot ? 2.4 : 1.5} />
+            <text x={p.cx} y={p.cy + 4} fill="#e8eaf0" fontSize={12}
+                  fontFamily='"PingFang SC", system-ui' textAnchor="middle">{nd.label}</text>
+            {nd.slots ? (
+              <text x={p.cx} y={p.cy + 14} fill="#aab3c2" fontSize={9}
+                    fontFamily='"PingFang SC", system-ui' textAnchor="middle">{nd.slots.join(" | ")}</text>
+            ) : null}
+          </g>
+        );
+      })}
+    </g>
+  );
+};

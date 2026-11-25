@@ -16,7 +16,7 @@ const t = useTeach(LINES.length)
 <Circle x y r color opacity/>          圆(中心定位)
 <Label x y text color fontSize opacity/> 文本标签(支持中文)
 <Cam t0 t1 x0 y0 z0 x1 y1 z1>…</Cam>     镜头移动/变焦(包住动画元素,画布中心支点,z=缩放)
-CS 域原语(拓扑/层级/队列类内容优先使用——几何、避让、标签归属全部自动):
+CS 域原语(拓扑/层级/队列/时序/数组/树类内容优先使用——几何、避让、标签归属全部自动):
 <TopologyGraph nodes edges x y width height highlight opacity/>
   nodes:[{{id,label,col,kind:"client|server|store|plain",slots:["P0",…]}}](col 列号,同列自动竖排)
   edges:[{{from,to,label,packet,color,dashed}}];packet=0..1 消息包沿边飞行位置(t.lerp 驱动)
@@ -24,6 +24,13 @@ CS 域原语(拓扑/层级/队列类内容优先使用——几何、避让、�
   layers:["L1 Cache",…] 或 [{{label,sub}}];自上而下堆叠,highlight=层号
 <BufferQueue items capacity title x y highlight opacity/>
   items:["msg1",…];capacity 自动补虚线空格;右端箭头=出队方向
+<SequenceDiagram actors events x y width rowH opacity/>
+  actors:["客户端","服务器"];events:[{{from:0,to:1,label:"SYN",progress}}]
+  顶行角色盒+虚线生命线;progress=0..1(t.lerp 驱动)箭头生长,握手/请求响应时序首选
+<ArrayBars values labels highlights x y width maxH opacity/>
+  values:[5,3,8,…];highlights:[i,j] 高亮比较/交换对;排序/查找/数组类首选
+<TreeLayout nodes edges x y width levelH nodeW highlight opacity/>
+  nodes:[{{id,label,level,slots:["P1",…]}}];edges:[{{from,to}}];B+/二叉/层级树首选
 """
 
 
