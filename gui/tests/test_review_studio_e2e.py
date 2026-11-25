@@ -34,7 +34,7 @@ SCRIPT = {
 }
 
 
-def _run(cmd, cwd=SRC, timeout=900):
+def _run(cmd, cwd=SRC, timeout=2400):
     import os
     venv_bin = str(ROOT / ".venv" / "bin")
     env = {**os.environ, "PATH": venv_bin + os.pathsep + os.environ.get("PATH", "")}

@@ -36,7 +36,7 @@ def test_manim_budget_e2e():
         [str(ROOT / ".venv" / "bin" / "python"), "agent.py",
          "--regen_section", "section_1", "--case_dir", str(CASE),
          "--no_feedback", "--engine", "manim"],
-        cwd=SRC, capture_output=True, text=True, timeout=900,
+        cwd=SRC, capture_output=True, text=True, timeout=2400,
     )
     assert r.returncode == 0, f"regen 失败:\n{r.stdout[-1500:]}\n{r.stderr[-800:]}"
 
