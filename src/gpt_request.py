@@ -14,6 +14,7 @@ import pathlib
 _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
 
 _REASONING_EFFORT = None  # None=不传(官方默认 high);仅 low/high/max 为规格内值
+VLM_MIN_TOKENS = 12000  # 思考型 VLM 思考与正文共用配额:实测单图~1.9K,5图批次 5-10K,旧 4000/8000 会被烧穿致正文空
 
 
 def set_reasoning_effort(level):
@@ -165,7 +166,7 @@ def request_vlm_images(prompt: str, image_paths: list, log_id=None, max_tokens: 
     """Multi-image VLM request. 2026-11-25 起 Critic 走 DeepSeek V4.1-Flash(视觉):
     输出上限 393k;思考型先烧推理 token,预算耗尽 content 为空,故下限 4000。"""
     client = _deepseek_client()
-    max_tokens = max(max_tokens, 4000)
+    max_tokens = max(max_tokens, VLM_MIN_TOKENS)
 
     content = [{"type": "text", "text": prompt}]
     for p in image_paths[:5]:
@@ -278,7 +279,7 @@ def request_gemini_video_img(
     model_name = "deepseek-flash"
 
     client = OpenAI(base_url=base_url, api_key=api_key)
-    max_tokens = max(max_tokens, 8000)
+    max_tokens = max(max_tokens, VLM_MIN_TOKENS)
 
     if log_id is None:
         log_id = generate_log_id()
@@ -352,7 +353,7 @@ def request_gemini_video_img_token(
     model_name = "deepseek-flash"
 
     client = OpenAI(base_url=base_url, api_key=api_key)
-    max_tokens = max(max_tokens, 8000)
+    max_tokens = max(max_tokens, VLM_MIN_TOKENS)
 
     if log_id is None:
         log_id = generate_log_id()

@@ -247,6 +247,45 @@ def auto_split_script(script: dict, max_line_chars: int = 80, lines_per_section:
     return out
 
 
+
+def parse_layout_feedback(content: str):
+    """排版 Critic 反馈解析(宽容化):裸 JSON → 剥围栏/截 {...} → 英文关键词 →
+    中文"问题/方案"回退。思考型模型爱加 ```json 围栏或中文叙述,严格 loads 会
+    在此炸掉走进而假通过。返回 (has_issues, improvements)。"""
+    has_issues, improvements = False, []
+    candidates = [content]
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", content, re.DOTALL)
+    if fence:
+        candidates.insert(0, fence.group(1))
+    brace = re.search(r"\{.*\}", content, re.DOTALL)
+    if brace:
+        candidates.insert(0, brace.group(0))
+    for cand in candidates:
+        try:
+            data = json.loads(cand)
+        except json.JSONDecodeError:
+            continue
+        lay = data.get("layout", {}) if isinstance(data, dict) else {}
+        has_issues = bool(lay.get("has_issues", False))
+        for it in lay.get("improvements", []) or []:
+            if isinstance(it, dict):
+                prob = str(it.get("problem", "")).strip()
+                sol = str(it.get("solution", "")).strip()
+                if prob or sol:
+                    improvements.append(f"[LAYOUT] Problem: {prob}; Solution: {sol}")
+        return has_issues, improvements
+
+    for m in re.finditer(r"Problem:\s*(.*?);\s*Solution:\s*(.*?)(?=\n|$)", content, flags=re.IGNORECASE | re.DOTALL):
+        improvements.append(f"[LAYOUT] Problem: {m.group(1).strip()}; Solution: {m.group(2).strip()}")
+    if not improvements:
+        for m in re.finditer(r"问题[:：]\s*(.*?)[;；]\s*(?:解决方案|建议|解决办法)[:：]\s*(.*?)(?=\n|$)", content):
+            improvements.append(f"[LAYOUT] Problem: {m.group(1).strip()}; Solution: {m.group(2).strip()}")
+    if not improvements:
+        for sol in re.findall(r"Solution\s*:\s*(.+)", content, flags=re.IGNORECASE):
+            improvements.append(f"[LAYOUT] Problem: ; Solution: {sol.strip()}")
+    return has_issues, improvements
+
+
 def audit_section_code(engine: str, code: str, lecture_lines: list) -> list:
     """渲染前确定性审计:标记块完整性(仅 manim/blender)+ LINE_FRAMES 被使用(全引擎)。"""
     violations = []
@@ -936,30 +975,9 @@ class TeachingVideoAgent:
         analysis_prompt = get_prompt4_layout_feedback(section=section, position_table=position_table)
 
         def _parse_layout(feedback_content):
-            has_layout_issues, suggested_improvements = False, []
-            try:
-                data = json.loads(feedback_content)
-                lay = data.get("layout", {})
-                has_layout_issues = bool(lay.get("has_issues", False))
-                for it in lay.get("improvements", []) or []:
-                    if isinstance(it, dict):
-                        prob = str(it.get("problem", "")).strip()
-                        sol = str(it.get("solution", "")).strip()
-                        if prob or sol:
-                            suggested_improvements.append(f"[LAYOUT] Problem: {prob}; Solution: {sol}")
-
-            except json.JSONDecodeError:
-                print(f"⚠️ {self.learning_topic} JSON parse failed, fallback to keyword analysis")
-
-                for m in re.finditer(
-                    r"Problem:\s*(.*?);\s*Solution:\s*(.*?)(?=\n|$)", feedback_content, flags=re.IGNORECASE | re.DOTALL
-                ):
-                    suggested_improvements.append(f"[LAYOUT] Problem: {m.group(1).strip()}; Solution: {m.group(2).strip()}")
-
-                if not suggested_improvements:
-                    for sol in re.findall(r"Solution\s*:\s*(.+)", feedback_content, flags=re.IGNORECASE):
-                        suggested_improvements.append(f"[LAYOUT] Problem: ; Solution: {sol.strip()}")
-
+            has_layout_issues, suggested_improvements = parse_layout_feedback(feedback_content)
+            if not (has_layout_issues or suggested_improvements) and feedback_content.strip():
+                print(f"ℹ️ {self.learning_topic} 排版反馈无可解析问题项(空响应或全通过)")
             return has_layout_issues, suggested_improvements
 
         try:
