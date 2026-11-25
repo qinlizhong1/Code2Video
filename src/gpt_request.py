@@ -14,7 +14,22 @@ import pathlib
 _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
 
 _REASONING_EFFORT = None  # None=不传(官方默认 high);仅 low/high/max 为规格内值
-VLM_MIN_TOKENS = 12000  # 思考型 VLM 思考与正文共用配额:实测单图~1.9K,5图批次 5-10K,旧 4000/8000 会被烧穿致正文空
+VLM_MIN_TOKENS = 12000
+
+
+def _warn_empty_vlm_content(completion, max_tokens, tag):
+    """VLM 空正文告警:思考烧穿/截断/空响应一眼确诊(否则只会看到下游 json char0 炸)。"""
+    try:
+        msg = completion.choices[0].message if completion.choices else None
+        body = (msg.content or "") if msg else ""
+        fr = completion.choices[0].finish_reason if completion.choices else None
+        if not body.strip():
+            usage = getattr(completion, "usage", None)
+            comp = getattr(usage, "completion_tokens", None) if usage else None
+            print(f"⚠️ [VLM{tag}] 正文为空: finish_reason={fr}, completion={comp}, "
+                  f"max_tokens={max_tokens}(思考烧穿配额或空响应)")
+    except Exception:
+        pass  # 思考型 VLM 思考与正文共用配额:实测单图~1.9K,5图批次 5-10K,旧 4000/8000 会被烧穿致正文空
 
 
 def set_reasoning_effort(level):
@@ -318,6 +333,7 @@ def request_gemini_video_img(
                 max_tokens=max_tokens,
                 extra_headers=extra_headers,
             )
+            _warn_empty_vlm_content(completion, max_tokens, '-排版')
             return completion
 
         except Exception as e:
@@ -400,6 +416,7 @@ def request_gemini_video_img_token(
                 usage_info["prompt_tokens"] = completion.usage.prompt_tokens
                 usage_info["completion_tokens"] = completion.usage.completion_tokens
                 usage_info["total_tokens"] = completion.usage.total_tokens
+            _warn_empty_vlm_content(completion, max_tokens, '-排版t')
             return completion, usage_info
 
         except Exception as e:
