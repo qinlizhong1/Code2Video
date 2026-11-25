@@ -62,7 +62,7 @@ def test_layout_feedback_noop_falls_to_llm(tmp_path, monkeypatch):
         return _llm_response()
 
     monkeypatch.setattr(TeachingVideoAgent, "_request_api_and_track_tokens",
-                        lambda self, prompt, max_tokens=10000: fake_api(prompt))
+                        lambda self, prompt, max_tokens=10000, effort=None: fake_api(prompt))
     out = inst.generate_section_code(SECTION, attempt=1, feedback_improvements=[
         "[LAYOUT] Problem: 读取标签压在箭头上; Solution: 把读取标签移到箭头中点旁,不要遮挡图形"])
     assert calls["llm"] >= 1                                    # 不再静默空转
@@ -80,7 +80,7 @@ def test_layout_feedback_parseable_still_uses_rule_modifier(tmp_path, monkeypatc
         return _llm_response()
 
     monkeypatch.setattr(TeachingVideoAgent, "_request_api_and_track_tokens",
-                        lambda self, prompt, max_tokens=10000: fake_api(prompt))
+                        lambda self, prompt, max_tokens=10000, effort=None: fake_api(prompt))
     out = inst.generate_section_code(SECTION, attempt=1, feedback_improvements=[
         "[LAYOUT] Problem: 方块重叠; Solution: Line 2: self.place_at_grid(box, 'C3')"])
     assert calls["llm"] == 0                                    # 规则改写,零 LLM
@@ -98,7 +98,7 @@ def test_layout_feedback_out_of_range_line_falls_to_llm(tmp_path, monkeypatch):
         return _llm_response()
 
     monkeypatch.setattr(TeachingVideoAgent, "_request_api_and_track_tokens",
-                        lambda self, prompt, max_tokens=10000: fake_api(prompt))
+                        lambda self, prompt, max_tokens=10000, effort=None: fake_api(prompt))
     out = inst.generate_section_code(SECTION, attempt=1, feedback_improvements=[
         "[LAYOUT] Problem: 标签出画; Solution: Line 999: self.place_at_grid(lab, 'B2')"])
     assert calls["llm"] >= 1

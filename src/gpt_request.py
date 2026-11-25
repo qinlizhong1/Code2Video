@@ -110,7 +110,7 @@ def _stream_chat(client, model, messages, max_tokens, extra_headers=None, reason
               f"max_tokens={max_tokens}(思考烧光配额或截断,建议加大 max_tokens/降低 reasoning_effort)")
     return content, usage
 
-def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
+def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6, reasoning_effort=None):
     client = _deepseek_client()
     pass  # deepseek-v4-pro output cap is 393k, no clamping (old deepseek-chat's 8192 would truncate long code)
 
@@ -124,7 +124,7 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
         try:
             content, _u = _stream_chat(client, "deepseek-v4-pro",
                                        [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-                                       max_tokens, extra_headers, reasoning_effort=_REASONING_EFFORT)
+                                       max_tokens, extra_headers, reasoning_effort=reasoning_effort or _REASONING_EFFORT)
             return content.strip()
 
         except Exception as e:
@@ -140,7 +140,7 @@ def request_claude(prompt, log_id=None, max_tokens=16384, max_retries=6):
             time.sleep(delay)
 
 
-def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
+def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6, reasoning_effort=None):
     client = _deepseek_client()
     pass  # deepseek-v4-pro output cap is 393k, no clamping (old deepseek-chat's 8192 would truncate long code)
 
@@ -155,7 +155,7 @@ def request_claude_token(prompt, log_id=None, max_tokens=10000, max_retries=6):
         try:
             content, usage = _stream_chat(client, "deepseek-v4-pro",
                                           [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
-                                          max_tokens, extra_headers, reasoning_effort=_REASONING_EFFORT)
+                                          max_tokens, extra_headers, reasoning_effort=reasoning_effort or _REASONING_EFFORT)
             if usage:
                 usage_info.update(usage)
             shim = SimpleNamespace(model="deepseek-v4-pro", choices=[

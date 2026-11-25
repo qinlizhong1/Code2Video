@@ -97,6 +97,13 @@ Rules:
 2. animations: one animation description per narration line, visualizing exactly what that line says.
    - Animation step count MUST equal the narration line count, aligned line by line.
    - Describe concrete Manim objects, positions, colors (hex codes), and movements.
+   - SPECIFICITY CONTRACT(禁裸展示,每条必须可执行):
+     * Every description MUST contain a concrete 动作动词 (action verb: 移动/出现/消失/高亮/放大/缩小/连线/指向/发送/返回/交换/展开/映射/流动/淡入/淡出 …) describing what MOVES or CHANGES — not what is merely shown.
+     * BANNED as the whole description: 「展示X」「说明X」「介绍X」「表现X」 with no action verb — these force the coder to pile up static text.
+     * Include spatial relation (左/右/上/下/之间/沿箭头) and, when consecutive lines share the same scene, REUSE the elements already on screen instead of redrawing a new set.
+     * State the 初始 arrangement (元素初始位置) and the visible change after the action (元素从哪到哪、什么出现/消失/变色/移动).
+     * GOOD: 「客户端位于画面左侧,服务器位于右侧;一个代表 HTTP 请求的数据包沿箭头从左向右移动到服务器,服务器边框高亮表示已接收」
+     * BAD: 「展示客户端向服务器发送请求」(无空间、无动作过程)
 3. Keep each section's id and title from the script unchanged.
 4. No external assets/SVGs; no 3D; avoid coordinate axes unless necessary.
 

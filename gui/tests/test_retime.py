@@ -163,7 +163,7 @@ def test_semantic_feedback_bypasses_rule_modifier(tmp_path, monkeypatch):
 
     inst.API = fake_api
     monkeypatch.setattr(a.TeachingVideoAgent, "_request_api_and_track_tokens",
-                        lambda self, prompt, max_tokens=10000: fake_api(prompt))
+                        lambda self, prompt, max_tokens=10000, effort=None: fake_api(prompt))
     out = inst.generate_section_code(sec, attempt=1, feedback_improvements=[
         "[SEMANTIC] Problem: 第1行讲稿「a」画面不匹配; Solution: 按讲稿语义重写这一段动画"])
     assert "class New1" in out and "class Old" not in out        # 真的重写了
@@ -226,13 +226,13 @@ def test_codegen_prompt_receives_full_narration(tmp_path, monkeypatch):
             self.choices = [C()]
 
     monkeypatch.setattr(TeachingVideoAgent, "_request_api_and_track_tokens",
-                        lambda self, prompt, max_tokens=10000: Resp(
+                        lambda self, prompt, max_tokens=10000, effort=None: Resp(
                             "```python\nLINE_FRAMES = [90]\nFRAME_END = 99\n_w = sum(LINE_FRAMES)\n"
                             "# === Animation for Lecture Line 1 ===\nclass A: pass\n```"))
     inst.generate_section_code(sec, attempt=1)
     # 从 section_timelines 侧验证 prompt 组装走通即可;严格断言用捕获:
     captured = {}
-    def cap(self, prompt, max_tokens=10000):
+    def cap(self, prompt, max_tokens=10000, effort=None):
         captured["p"] = prompt
         return Resp("```python\nLINE_FRAMES = [90]\nFRAME_END = 99\n_w = sum(LINE_FRAMES)\n"
                     "# === Animation for Lecture Line 1 ===\nclass A: pass\n```")

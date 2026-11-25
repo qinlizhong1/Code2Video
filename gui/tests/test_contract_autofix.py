@@ -61,7 +61,7 @@ def test_generate_section_autofix_instead_of_discard(tmp_path, monkeypatch):
     wrong = Resp("```python\nLINE_FRAMES = [1, 2]\nFRAME_END = 99\n# === Animation for Lecture Line 1: a ===\nclass A: pass\n"
                  "# === Animation for Lecture Line 2: b ===\nclass B: pass\n_w = LINE_FRAMES\n```")
     monkeypatch.setattr(TeachingVideoAgent, "_request_api_and_track_tokens",
-                        lambda self, prompt, max_tokens=32000: wrong)
+                        lambda self, prompt, max_tokens=32000, effort=None: wrong)
     monkeypatch.setattr(TeachingVideoAgent, "section_timing",
                         lambda self, s: ([50, 38], 97))
     monkeypatch.setattr(TeachingVideoAgent, "_section_narration_lines",

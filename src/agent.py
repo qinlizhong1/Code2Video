@@ -17,6 +17,9 @@ from prompts import *
 from prompts import get_prompt3_code_blender  # 未列入 prompts.__all__ 的显式导入
 from gpt_request import request_vlm_images
 from timeline import merge_scene, scene_entry, load_overrides, save_override
+from storyboard_checks import animation_specificity_violations
+from vision_plan import (build_plan_prompt, parse_plan_response, storyboard_landing_rate,
+                         code_entity_coverage, compact_plan_for_prompt, semantic_sample_times)
 
 BLENDER_BASE_SRC = (Path(__file__).resolve().parent / "blender_base.py").read_text(encoding="utf-8")
 REMOTION_DIR = Path(__file__).resolve().parent / "remotion"
@@ -462,6 +465,8 @@ class RunConfig:
     max_semantic_rewrites: int = 2
     clean_mode: bool = True
     regen_instruction: str = ""
+    effort_storyboard: str = None   # 分级思考档:None=沿用全局默认(行为不变)
+    effort_codegen: str = None
 
 
 class TeachingVideoAgent:
@@ -528,9 +533,9 @@ class TeachingVideoAgent:
         """6. For Efficiency"""
         self.token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
-    def _request_api_and_track_tokens(self, prompt, max_tokens=10000):
+    def _request_api_and_track_tokens(self, prompt, max_tokens=10000, effort=None):
         """packages API requests and automatically accumulates token usage"""
-        response, usage = self.API(prompt, max_tokens=max_tokens)
+        response, usage = self.API(prompt, max_tokens=max_tokens, reasoning_effort=effort)
         if usage:
             self.token_usage["prompt_tokens"] += usage.get("prompt_tokens", 0)
             self.token_usage["completion_tokens"] += usage.get("completion_tokens", 0)
@@ -723,6 +728,38 @@ class TeachingVideoAgent:
         print(f"== Storyboard processed, {len(self.sections)} sections generated")
         return self.sections
 
+    def _generate_vision_plan(self, chunk: dict) -> dict | None:
+        """B2-1 讲稿 → 视觉规划(逐行实体/关系/动作/shot_type/expected_visual/tech_facts)。
+
+        任何失败返回 None,分镜/代码生成降级回无规划流程(主管线不阻塞)。
+        """
+        try:
+            expected = {s["id"]: len(s.get("lines") or []) for s in chunk["sections"]}
+            if not any(expected.values()):
+                return None
+            prompt = build_plan_prompt(json.dumps(chunk, ensure_ascii=False, indent=2))
+            response = self._request_api_and_track_tokens(
+                prompt, max_tokens=32000, effort=getattr(self.cfg, "effort_storyboard", None))
+            if response is None:
+                return None
+            try:
+                content = response.candidates[0].content.parts[0].text
+            except Exception:
+                try:
+                    content = response.choices[0].message.content
+                except Exception:
+                    content = str(response)
+            plans = parse_plan_response(content, expected)
+            if plans:
+                stat = ", ".join(f"{k}:{sum(1 for p in v if p)}/{len(v)}行" for k, v in plans.items())
+                print(f"🧭 视觉规划生成: {stat}")
+            else:
+                print("⚠️ 视觉规划解析无效,本批降级为无规划分镜")
+            return plans
+        except Exception as e:
+            print(f"⚠️ 视觉规划失败,降级无规划流程: {e}")
+            return None
+
     def _generate_script_storyboard(self) -> dict:
         """Chunked storyboard generation: one LLM call per few sections to stay under the
         8k-token output cap, enabling arbitrarily long scripts (30+ min videos)."""
@@ -732,10 +769,35 @@ class TeachingVideoAgent:
         all_sections = []
         for start in range(0, len(script_sections), chunk_size):
             chunk = {"sections": script_sections[start:start + chunk_size]}
-            prompt2 = get_prompt2_storyboard_from_script(json.dumps(chunk, ensure_ascii=False, indent=2))
+            # B2-1 视觉规划先行:失败降级 None,分镜照旧(不阻塞主管线)
+            chunk_plans = self._generate_vision_plan(chunk)
+            if chunk_plans:
+                if getattr(self, "vision_plans", None) is None:
+                    self.vision_plans = {}
+                self.vision_plans.update(chunk_plans)
+                try:
+                    merged = dict(getattr(self, "_vision_plan_file", None) or {})
+                    for sid, row in chunk_plans.items():
+                        merged[sid] = row
+                    self._vision_plan_file = merged
+                    (self.output_dir / "vision_plan.json").write_text(
+                        json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+                except Exception as e:
+                    print(f"⚠️ vision_plan.json 落盘失败(不影响流程): {e}")
+
+            def sb_prompt(extra_note=""):
+                base = get_prompt2_storyboard_from_script(json.dumps(chunk, ensure_ascii=False, indent=2))
+                plan_note = compact_plan_for_prompt(chunk_plans or {}, chunk["sections"])
+                if plan_note:
+                    base += "\n\n## Visual Plan(逐行视觉规划;动画必须落实规划的实体/方向/动作,禁另起炉灶)\n" + plan_note
+                return base + extra_note
+
+            prompt2 = sb_prompt()
             got = None
             for attempt in range(1, self.max_regenerate_tries + 1):
-                response = self._request_api_and_track_tokens(prompt2, max_tokens=self.max_code_token_length)
+                response = self._request_api_and_track_tokens(
+                    prompt2, max_tokens=self.max_code_token_length,
+                    effort=getattr(self.cfg, "effort_storyboard", None))
                 if response is None:
                     print(f"⚠️ Storyboard chunk invalid on attempt {attempt}, retrying...")
                     continue
@@ -748,10 +810,35 @@ class TeachingVideoAgent:
                         content = str(response)
                 try:
                     got = json.loads(extract_json_from_markdown(content))["sections"]
-                    break
                 except (json.JSONDecodeError, KeyError):
                     print(f"⚠️ Storyboard chunk format invalid on attempt {attempt}, retrying...")
                     got = None
+                    continue
+                # B1-1 具体度守卫 + B2-1 规划落地率:不达标注入定向重试(仅违规才多花调用)
+                spec_violations = [(sec.get("id"), animation_specificity_violations(sec.get("animations")))
+                                   for sec in got if isinstance(sec, dict)]
+                spec_violations = [(sid, v) for sid, v in spec_violations if v]
+                land_notes = []
+                if chunk_plans:
+                    for sec in got:
+                        if not isinstance(sec, dict) or sec.get("id") not in chunk_plans:
+                            continue
+                        rate = storyboard_landing_rate(sec.get("animations") or [], chunk_plans, sec["id"])
+                        if rate < 0.7:
+                            land_notes.append(f"- {sec['id']} 规划落地率 {rate:.0%}(<70%):动画描述未命中规划的实体/动作")
+                if (spec_violations or land_notes) and attempt < self.max_regenerate_tries:
+                    note = "\n".join(
+                        f"- {sid} 第{v['idx'] + 1}条动画:{v['reason']}" for sid, vlist in spec_violations for v in vlist)
+                    if land_notes:
+                        note += ("\n" if note else "") + "\n".join(land_notes)
+                    print(f"⚠️ Storyboard 具体度/落地率不合格,定向重试:\n{note}")
+                    prompt2 = sb_prompt(
+                        "\n\n上一版动画描述违规(禁裸展示,必须有具体动作动词与空间关系,且必须落实视觉规划的实体与动作),必须修正:\n" + note)
+                    got = None
+                    continue
+                if land_notes:
+                    print(f"🧭 规划落地率重试后仍低(分镜结果保留,覆盖率见后续 plan_coverage):\n" + "\n".join(land_notes))
+                break
             if got is None:
                 raise ValueError("Storyboard chunk failed multiple times, check prompt or API response")
 
@@ -866,7 +953,14 @@ class TeachingVideoAgent:
             d.setdefault("line_frames", line_frames)
             self.section_timelines[section.id] = d
 
-        response = self._request_api_and_track_tokens(code_gen_prompt, max_tokens=self.max_code_token_length)
+        # B2-1 下游消费(codegen 侧):逐行视觉规划注入——方向/顺序/位置必须遵守,实体标签用规划原词
+        plan_note = compact_plan_for_prompt(getattr(self, "vision_plans", None) or {}, [{"id": section.id}])
+        if plan_note:
+            code_gen_prompt += "\n## Visual Plan(逐行视觉规划,动画必须落实;实体/标签使用规划原词,方向顺序不可颠倒)\n" + plan_note
+
+        response = self._request_api_and_track_tokens(
+            code_gen_prompt, max_tokens=self.max_code_token_length,
+            effort=getattr(self.cfg, "effort_codegen", None))
         if response is None:
             print(f"❌ Failed to generate code for {section.id} via API call.")
             return ""
@@ -908,6 +1002,15 @@ class TeachingVideoAgent:
             f.write(code)
 
         self.section_codes[section.id] = code
+        # B2-1 下游消费证明(代码侧):规划实体名在生成代码中的覆盖率,入 alignment.json
+        try:
+            vp = getattr(self, "vision_plans", None) or {}
+            if vp.get(section.id):
+                cov = code_entity_coverage(code, vp, section.id)
+                self._merge_alignment(section_id, "plan_coverage", round(cov, 3))
+                print(f"🧭 {section.id} 规划实体覆盖率 {cov:.0%}")
+        except Exception as e:
+            print(f"⚠️ {section.id} plan_coverage 统计失败: {e}")
         return code
 
     def debug_and_fix_code(self, section_id: str, max_fix_attempts: int = 3) -> bool:
@@ -1163,25 +1266,86 @@ class TeachingVideoAgent:
         except Exception as e:
             print(f"⚠️ alignment.json 写入失败: {e}")
 
+    def _merge_alignment(self, section_id: str, key: str, value):
+        """alignment.json 读改写合并(单键;motion/plan_coverage 等旁路指标共用)。"""
+        p = self.output_dir / "alignment.json"
+        data = {}
+        if p.exists():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                data = {}
+        data.setdefault(section_id, {})[key] = value
+        p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def _record_motion(self, section_id: str, video, timing):
+        """画面变化率(异常提示,不评分):相邻行采样帧直方图距离入 alignment.json 的 motion 键。
+
+        静态画面≠低质量(复杂架构图保持静态可能更有利理解),故只提示不重写;
+        分镜类型感知规则待 B2 规划 shot_type 产出后再建。
+        """
+        try:
+            from motion_metrics import line_motion_scores, low_change_lines
+            n_lines = len((timing or {}).get("line_frames") or [])
+            if not video or not n_lines:
+                return
+            duration = ffprobe_duration(video)
+            times = semantic_line_times(timing["line_frames"], duration, n_lines, fps=timing.get("fps", 15))
+            scores = line_motion_scores(video, times)
+            low = low_change_lines(scores)
+            self._merge_alignment(section_id, "motion", {
+                "scores": [round(s, 3) for s in scores], "low_lines": low,
+            })
+            if scores and len(low) == len(scores):
+                print(f"📉 {section_id} 全节画面变化率极低(提示:可能文字堆砌/纯静态,建议人工复核)")
+        except Exception as e:
+            print(f"⚠️ {section_id} motion 统计失败(不影响流程): {e}")
+
     def _semantic_feedback(self, section: Section, video_path: str) -> VideoFeedback:
-        """轮 1:讲稿行语义 × 该行时间窗抽帧 的一致性检查(分批全覆盖,每批 ≤5 图)。"""
+        """轮 1:讲稿行语义 × 事件驱动采样抽帧的一致性+知识正确性检查。
+
+        B2-2/B2-3:动态行(data_movement/state_transition/multi_step_process)抽
+        动作前/中/后 3 帧,静态行抽末态 1 帧,每批总图数 ≤5 分批;relation_ok +
+        confidence 解析,confidence<0.7 不自动重写、标 needs_review 转人工。
+        """
         try:
             all_lines = self._section_narration_lines(section)
             duration = ffprobe_duration(video_path)
             timing = (self.section_timelines or {}).get(section.id) or {}
-            times = semantic_line_times(timing.get("line_frames"), duration, len(all_lines))
+            plans_row = (getattr(self, "vision_plans", None) or {}).get(section.id) or []
+            shot_types = [(plans_row[i]["shot_type"] if i < len(plans_row) and plans_row[i] else None)
+                          for i in range(len(all_lines))]
+            # 事件驱动采样:有帧预算按行窗锚点,否则等分兜底(沿用旧契约)
+            if timing.get("line_frames") and len(timing["line_frames"]) == len(all_lines):
+                per_line_times = semantic_sample_times(timing["line_frames"], shot_types, duration, fps=timing.get("fps", 15))
+            else:
+                per_line_times = [[(i + 0.5) * duration / len(all_lines)] for i in range(len(all_lines))]
 
             has_issues, improvements = False, []
             rows_for_metrics = []
             contents = []
             batches_failed = 0
             anims = getattr(section, "animations", None) or []
-            for start in range(0, len(all_lines), 5):
-                idx = list(range(start, min(start + 5, len(all_lines))))
+            batch, batch_frames = [], 0
+            batches = []
+            for i in range(len(all_lines)):
+                n = len(per_line_times[i])
+                if batch and batch_frames + n > 5:
+                    batches.append(batch)
+                    batch, batch_frames = [], 0
+                batch.append(i)
+                batch_frames += n
+            if batch:
+                batches.append(batch)
+
+            for idx in batches:
                 lines = [all_lines[i] for i in idx]
+                plans_batch = [plans_row[i] if i < len(plans_row) else None for i in idx]
+                fpl = [len(per_line_times[i]) for i in idx]
                 try:
-                    frames = extract_frames(video_path, [times[i] for i in idx])
-                    response = request_vlm_images(get_prompt4_semantic(lines, base=start), frames)
+                    flat = [t for i in idx for t in per_line_times[i]]
+                    frames = extract_frames(video_path, flat)
+                    response = request_vlm_images(get_prompt4_semantic(lines, base=idx[0], plans=plans_batch, frames_per_line=fpl), frames)
                     raw = extract_answer_from_response(response)
                     contents.append(raw)
                     data = json.loads(extract_json_from_markdown(raw))
@@ -1191,20 +1355,34 @@ class TeachingVideoAgent:
                     continue
                 mlist = data.get("match", data.get("matches", [])) if isinstance(data, dict) else []
                 dlist = data.get("missing", data.get("issues", [])) if isinstance(data, dict) else []
+                rlist = data.get("relation_ok", []) if isinstance(data, dict) else []
+                clist = data.get("confidence", []) if isinstance(data, dict) else []
                 for k, ok in enumerate(mlist):
                     if k >= len(lines):
                         break
                     gi = idx[k]
                     missing = (dlist[k] if k < len(dlist) and dlist[k] else "").strip()
-                    rows_for_metrics.append({
+                    rel_ok = rlist[k] if k < len(rlist) else True
+                    conf = clist[k] if k < len(clist) else 1.0
+                    try:
+                        conf = float(conf)
+                    except (TypeError, ValueError):
+                        conf = 1.0
+                    row = {
                         "i": gi, "line": all_lines[gi], "match": bool(ok), "missing": missing,
-                    })
-                    if not ok:
+                        "relation_ok": bool(rel_ok), "confidence": conf,
+                    }
+                    problem = (not ok) or (not bool(rel_ok))
+                    if problem and conf < 0.7:
+                        row["needs_review"] = True     # B2-2 闸门:低置信不自动重写,转人工
+                    rows_for_metrics.append(row)
+                    if problem and conf >= 0.7:
                         anim = anims[gi] if gi < len(anims) else ""
+                        kind = "知识方向/关系错误" if bool(ok) and not bool(rel_ok) else "画面不匹配"
                         improvements.append(
-                            f"[SEMANTIC] Problem: 第{gi + 1}行讲稿「{all_lines[gi]}」画面不匹配"
+                            f"[SEMANTIC] Problem: 第{gi + 1}行讲稿「{all_lines[gi]}」{kind}"
                             f"(缺:{missing or '画面无对应元素'}); "
-                            f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画"
+                            f"Solution: 按讲稿语义与动画描述「{anim}」重写这一段动画,方向/顺序必须与视觉规划一致"
                         )
                         has_issues = True
 
@@ -1339,6 +1517,7 @@ class TeachingVideoAgent:
                                     self._timing_retried.add(section_id)
                                     success = False
                                     continue
+                        self._record_motion(section_id, self.section_videos.get(section_id), timing)
                         break
                     else:
                         pass
@@ -1828,6 +2007,10 @@ def build_and_parse_args():
     parser.add_argument("--resolution", choices=["480p", "720p", "1080p"], default="480p", help="render resolution (always 15fps; 720p≈2x render time, 1080p≈3-5x)")
     parser.add_argument("--reasoning_effort", choices=["default", "low", "high", "max"], default="default",
                         help="LLM thinking effort (DeepSeek V4: low/high/max; default=API 默认 high)")
+    parser.add_argument("--effort_storyboard", choices=["low", "high", "max"], default=None,
+                        help="分级思考档:分镜批量生成单独指定(缺省沿用全局 --reasoning_effort)")
+    parser.add_argument("--effort_codegen", choices=["low", "high", "max"], default=None,
+                        help="分级思考档:动画代码生成单独指定(缺省沿用全局 --reasoning_effort)")
     parser.add_argument("--lecture_panel", action="store_true", help="显示左侧讲义栏(默认纯净模式:无讲义栏,动画居中全屏)")
     parser.add_argument("--max_semantic_rewrites", type=int, default=2, help="语义不符时的最大重写次数(重写后复检)")
 
@@ -1896,7 +2079,8 @@ if __name__ == "__main__":
         cfg = RunConfig(api=request_claude_token, use_feedback=args.use_feedback, use_assets=False,
                         engine=args.engine, clean_mode=not args.lecture_panel,
                         resolution=args.resolution,
-                        regen_instruction=args.instruction or "")
+                        regen_instruction=args.instruction or "",
+                        effort_storyboard=args.effort_storyboard, effort_codegen=args.effort_codegen)
         inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
         stray_dir = inst.output_dir
         inst.output_dir = case_dir
