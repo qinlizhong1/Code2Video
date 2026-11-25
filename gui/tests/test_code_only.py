@@ -173,7 +173,7 @@ def test_cli_code_only_args(monkeypatch):
 def test_validate_code_only_args_mutual_exclusion():
     import argparse, pytest
     ns = argparse.Namespace(code_only=True, script_file="x.json",
-                            regen_section=None, retime_section=None, case_dir="/tmp")
+                            regen_section=None, retime_section=None, patch_line=None, case_dir="/tmp")
     with pytest.raises(SystemExit, match="互斥|script_file"):
         agent_mod.validate_code_only_args(ns)
     ns.script_file = None

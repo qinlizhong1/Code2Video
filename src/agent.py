@@ -424,7 +424,8 @@ def validate_code_only_args(args) -> None:
         return
     clash = [flag for flag, val in (("--script_file", args.script_file),
                                     ("--regen_section", args.regen_section),
-                                    ("--retime_section", args.retime_section)) if val]
+                                    ("--retime_section", args.retime_section),
+                                    ("--patch_line", args.patch_line)) if val]
     if clash:
         raise SystemExit(f"❌ --code_only 与 {' '.join(clash)} 互斥(脚本模式会删手工 section 代码)")
     if not args.case_dir:
@@ -1278,6 +1279,105 @@ class TeachingVideoAgent:
         data.setdefault(section_id, {})[key] = value
         p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    def patch_section_line(self, section_id: str, line_no: int, instruction: str) -> str:
+        """B3 行块局部 Patch:只重写指定行块,依赖契约+回归检查兜底,失败回退原代码。
+
+        相比整节重生成:prompt 只含单块与契约,token/时长降一个量级;
+        回归四查(块数/常量/语法/契约符号)任一不过即回退,不带伤落盘。
+        """
+        from line_block_patch import (split_line_blocks, analyze_block_deps,
+                                      splice_block, patch_regression_errors)
+        code_file = section_code_file(getattr(self.cfg, "engine", "manim"), self.output_dir, section_id)
+        if not code_file.exists():
+            print(f"❌ {section_id} 无既有代码,局部 patch 不适用(先整节生成)")
+            return ""
+        code = code_file.read_text(encoding="utf-8")
+        blocks = split_line_blocks(code)
+        if line_no not in blocks:
+            print(f"❌ {section_id} 缺少第 {line_no} 行标记块,无法局部 patch")
+            return ""
+        dep = analyze_block_deps(code)[line_no]
+        contract = sorted(dep["exports"])
+        prompt = (
+            "你是 Manim 动画修复器。只重写标注的这一个动画块,其余代码一律保持原样。\n\n"
+            "== 行块契约(必须遵守) ==\n"
+            f"- 后续动画块引用以下符号,重写后必须仍然定义: {contract or '(无)'}\n"
+            f"- 本块直接使用的前文符号(不要重新定义): {sorted(dep['external_refs']) or '(无)'}\n"
+            "- 禁止改动 LINE_FRAMES/FRAME_END/FPS;禁止增删动画块或改动其它块。\n\n"
+            f"== 审核指令 ==\n{instruction}\n\n"
+            f"== 当前块(第 {line_no} 行) ==\n```python\n{blocks[line_no]['text']}\n```\n\n"
+            f"只输出替换后的完整块(首行保留 `# === Animation for Lecture Line {line_no} ===` 标记),不要任何其它文字。"
+        )
+        response = self._request_api_and_track_tokens(
+            prompt, max_tokens=self.max_code_token_length,
+            effort=getattr(self.cfg, "effort_codegen", None))
+        if response is None:
+            return code
+        try:
+            content = response.candidates[0].content.parts[0].text
+        except Exception:
+            try:
+                content = response.choices[0].message.content
+            except Exception:
+                content = str(response)
+        fence = re.search(r"```(?:python)?\s*(.*?)```", content or "", re.DOTALL)
+        new_block = (fence.group(1) if fence else content or "").strip()
+        if not new_block.strip():
+            print(f"⚠️ {section_id} 行块 patch 空响应,回退原代码")
+            return code
+        patched = splice_block(code, line_no, new_block)
+        errors = patch_regression_errors(patched, code, {line_no: contract})
+        if errors:
+            print(f"⚠️ {section_id} 第 {line_no} 行块 patch 回归未过,回退原代码: {errors}")
+            return code
+        code_file.write_text(patched, encoding="utf-8")
+        self.section_codes[section_id] = patched
+        print(f"🩹 {section_id} 第 {line_no} 行块已局部 patch(契约符号 {contract or '无'} 保留)")
+
+        # patch 后立即重渲该节(要求4:回归检查的渲染级验证;失败保留代码不回退)
+        engine = getattr(self.cfg, "engine", "manim")
+        scene_name = f"{section_id.title().replace('_', '')}Scene"
+        clear_stale_output(self.output_dir, section_id, scene_name)
+        entry = stage_remotion_entry(self.output_dir, section_id) if engine == "remotion" else None
+        cmd, cwd = render_section_cmd(engine, code_file.name, scene_name,
+                                      output_dir=self.output_dir, entry=entry,
+                                      clean=getattr(self.cfg, "clean_mode", True),
+                                      resolution=getattr(self.cfg, "resolution", "480p"))
+        result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=600)
+        res_dir = {"480p": "480p15", "720p": "720p15", "1080p": "1080p15"}.get(getattr(self.cfg, "resolution", "480p"), "480p15")
+        video_patterns = [
+            self.output_dir / "media" / "videos" / code_file.stem / res_dir / f"{scene_name}.mp4",
+            self.output_dir / "media" / "videos" / code_file.stem / "480p15" / f"{scene_name}.mp4",
+            self.output_dir / "media" / "videos" / "480p15" / f"{scene_name}.mp4",
+        ]
+        video = next((p for p in video_patterns if p.exists()), None)
+        if result.returncode != 0 or not video:
+            print(f"⚠️ {section_id} patch 后渲染失败(代码已保留,可用 retime/重渲流程恢复媒体):\n"
+                  f"{(result.stderr or result.stdout)[-400:]}")
+            return patched
+        self.section_videos[section_id] = str(video)
+        m = re.search(r"LINE_FRAMES\s*=\s*\[([0-9,\s]+)\]", patched)
+        if m:
+            frames = [int(x) for x in m.group(1).replace(",", " ").split()]
+            try:
+                r = check_section_timing(video, frames)
+                if not r["ok"]:
+                    print(f"⏱ {section_id} patch 后时间检查未过:{r}")
+            except Exception as e:
+                print(f"⚠️ patch 后时间检查异常({e})")
+            lines = [""] * len(frames)
+            try:
+                sb = json.loads((self.output_dir / "storyboard.json").read_text(encoding="utf-8"))["sections"]
+                hit = next(s for s in sb if s.get("id") == section_id)
+                lines = (hit.get("lecture_lines") or [])[:len(frames)] or lines
+            except Exception:
+                pass
+            merge_scene(self.output_dir / "timeline.json", engine, 15,
+                        scene_entry(section_id, section_id, lines, frames,
+                                    sum(frames) + round(0.6 * 15), video=str(video), manual=True))
+        print(f"✅ {section_id} patch 完成: {video}")
+        return patched
+
     def _record_motion(self, section_id: str, video, timing):
         """画面变化率(异常提示,不评分):相邻行采样帧直方图距离入 alignment.json 的 motion 键。
 
@@ -2007,6 +2107,8 @@ def build_and_parse_args():
     parser.add_argument("--resolution", choices=["480p", "720p", "1080p"], default="480p", help="render resolution (always 15fps; 720p≈2x render time, 1080p≈3-5x)")
     parser.add_argument("--reasoning_effort", choices=["default", "low", "high", "max"], default="default",
                         help="LLM thinking effort (DeepSeek V4: low/high/max; default=API 默认 high)")
+    parser.add_argument("--patch_line", type=str, default=None,
+                        help="行块局部 patch(免整节重生成):格式 section_N:M + --case_dir + --instruction")
     parser.add_argument("--effort_storyboard", choices=["low", "high", "max"], default=None,
                         help="分级思考档:分镜批量生成单独指定(缺省沿用全局 --reasoning_effort)")
     parser.add_argument("--effort_codegen", choices=["low", "high", "max"], default=None,
@@ -2030,6 +2132,38 @@ if __name__ == "__main__":
             args.knowledge_point = json.loads(script_path.read_text(encoding="utf-8"))["topic"]
         print(f"📜 Script-driven mode: {script_path}")
         check_engine(args.engine)
+
+    if args.patch_line:
+        import sys as _sys
+
+        from gpt_request import request_claude_token
+
+        if not args.case_dir or not getattr(args, "instruction", ""):
+            raise SystemExit("--patch_line 需要 --case_dir 与 --instruction")
+        sid, _, ln = args.patch_line.partition(":")
+        if not sid or not ln.isdigit():
+            raise SystemExit("--patch_line 格式: section_N:M(如 section_5:3)")
+        _venv_bin = Path(os.path.abspath(_sys.executable)).parent
+        os.environ["PATH"] = f"{_venv_bin}{os.pathsep}{os.environ.get('PATH', '')}"
+
+        case_dir = Path(args.case_dir).resolve() if args.case_dir else None
+        if not case_dir or not case_dir.exists():
+            raise SystemExit(f"case dir not found: {args.case_dir}")
+        cfg = RunConfig(api=request_claude_token, use_feedback=False, use_assets=False,
+                        engine=args.engine, clean_mode=not args.lecture_panel,
+                        resolution=args.resolution, regen_instruction=args.instruction or "",
+                        effort_codegen=args.effort_codegen)
+        inst = TeachingVideoAgent(idx=0, knowledge_point=case_dir.name, folder=str(case_dir.parent), cfg=cfg)
+        stray_dir = inst.output_dir
+        inst.output_dir = case_dir
+        if stray_dir != case_dir and stray_dir.exists() and not any(stray_dir.iterdir()):
+            stray_dir.rmdir()
+        try:
+            inst.patch_section_line(sid, int(ln), args.instruction)
+        except (ValueError, RuntimeError) as e:
+            print(f"❌ {e}")
+            raise SystemExit(2)
+        raise SystemExit(0)
 
     if args.retime_section:
         import sys as _sys
